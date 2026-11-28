@@ -88,6 +88,20 @@ Then open the URL Vite prints (usually http://localhost:5173).
 | `npm run lint`      | ESLint and Prettier checks           |
 | `npm run typecheck` | Strict TypeScript check              |
 
+## Demo program
+
+[`examples/pick-and-place.scene.json`](examples/pick-and-place.scene.json) is a
+ready-made scene for the Kestrel C6: a pick station, a place station and a
+pillar between them, plus a nine-move program. The arm makes a joint move to
+the pick station, descends and lifts with linear moves, arcs over the pillar
+with a circular move (turning the part 90°), places it, and returns home with a
+trapezoidal joint move. It runs collision-free, with no planner warnings, in
+about 10 seconds.
+
+To run it, press <kbd>Ctrl</kbd>+<kbd>O</kbd> (or **File → Open scene**),
+choose the file, then press <kbd>Space</kbd>. Turn on loop in the Program panel
+to repeat it, and open **Plots** to see the joint profiles.
+
 ## Loading a URDF
 
 1. Open **Robot → Import URDF** in the left panel.
