@@ -12,7 +12,9 @@ collision checking and workspace visualisation, with no installation required.
 
 ![Robot Simulator: Kestrel C6 arm in the studio scene](docs/images/screenshot.png)
 
-<!-- Add an animated GIF of a teach-pendant program playing back here: docs/images/demo.gif -->
+![The pick-and-place demo program playing back, with the TCP trail and live joint plots](docs/images/demo.gif)
+
+_The bundled [pick-and-place demo](#demo-program) running on the Kestrel C6._
 
 ## Features
 
