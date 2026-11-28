@@ -37,7 +37,7 @@ robot-simulator/
 │   │   ├── trajectory/        polynomial, trapezoid, cartesian, program planner
 │   │   ├── collision/         shapes, distance queries, self/obstacle checks
 │   │   ├── workspace/         sampler + worker entry
-│   │   └── io/                scene/program JSON (de)serialisation, CSV export
+│   │   └── fileio/            scene/program JSON (de)serialisation, CSV export
 │   ├── state/                 lead — zustand store, the scene⇄ui contract (§6)
 │   ├── scene/                 graphics — R3F canvas, robot rendering, overlays
 │   ├── ui/                    ui — panels, controls, plots, program editor
