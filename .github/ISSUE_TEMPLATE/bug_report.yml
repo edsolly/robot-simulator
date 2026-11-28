@@ -1,0 +1,38 @@
+name: Bug report
+description: Something behaves incorrectly or crashes.
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Robot, joint values, program or scene file (attach JSON if possible).
+      placeholder: |
+        1. Select robot ...
+        2. Set joints to ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and OS
+      placeholder: e.g. Firefox 140 on Windows 11
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console output or screenshots
+      render: text
