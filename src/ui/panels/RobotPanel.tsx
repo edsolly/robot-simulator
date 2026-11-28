@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BUILTIN_ROBOTS, getBuiltinRobot } from '@core';
 import { useSimStore } from '@state';
-import { importUrdf, openFiles, releaseUrdfAssets, URDF_ACCEPT } from '../../io';
+import { importUrdf, openFiles, URDF_ACCEPT } from '../../io';
 import type { UrdfImportResult } from '../../io';
 import { Icon } from '../components/Icon';
 import { Badge, Button, Select } from '../components/controls';
@@ -42,9 +42,7 @@ function RobotPicker() {
           if (id === CUSTOM) return;
           const next = getBuiltinRobot(id);
           if (!next || next === robot || !confirmDiscardProgram()) return;
-          const wasUrdf = robot.source.kind === 'urdf';
           setRobot(next);
-          if (wasUrdf) releaseUrdfAssets();
           toast.success(`Loaded ${next.name}`);
         }}
       />

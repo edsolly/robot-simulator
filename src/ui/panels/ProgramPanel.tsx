@@ -506,7 +506,7 @@ function IssueList() {
 
 function ProgramHeader() {
   const program = useSimStore((s) => s.program);
-  const setProgram = useSimStore((s) => s.setProgram);
+  const renameProgram = useSimStore((s) => s.renameProgram);
   const add = useSimStore((s) => s.addWaypointFromCurrent);
   const setStart = useSimStore((s) => s.setProgramStartFromCurrent);
   const clear = useSimStore((s) => s.clearProgram);
@@ -527,7 +527,7 @@ function ProgramHeader() {
           className="grow"
           label="Program name"
           value={program.name}
-          onCommit={(name) => setProgram({ ...program, name: name.trim() || 'Untitled program' })}
+          onCommit={(name) => renameProgram(name.trim() || 'Untitled program')}
         />
       </div>
       <div className="add-moves" role="group" aria-label="Add move from current pose">

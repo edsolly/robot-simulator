@@ -1,6 +1,5 @@
 /** Global keyboard shortcuts. SHORTCUTS is also rendered by the help overlay. */
 import { useEffect } from 'react';
-import { jogCartesian } from '@core';
 import { useSimStore } from '@state';
 import type { CameraPreset } from '@state';
 import { commands } from './actions';
@@ -69,20 +68,14 @@ function isActivatable(target: EventTarget | null): boolean {
   );
 }
 
+/** Arrow keys always jog in a fixed frame, without changing the panel's jog frame. */
 function jogSelectedJoint(direction: 1 | -1, scale: number) {
   const s = useSimStore.getState();
-  const i = s.selectedJoint;
-  const joint = s.robot.joints[i];
-  const value = s.q[i];
-  if (!joint || value === undefined) return;
-  const step = joint.type === 'prismatic' ? s.jogStep.linear : s.jogStep.angular;
-  s.setJoint(i, value + direction * step * scale);
+  s.jog(s.selectedJoint, direction, scale, 'joint');
 }
 
 function jogBaseZ(direction: 1 | -1, scale: number) {
-  const s = useSimStore.getState();
-  const dz = direction * s.jogStep.linear * scale;
-  s.setQ(jogCartesian(s.robot, s.q, { linear: [0, 0, dz], angular: [0, 0, 0] }, 'base'));
+  useSimStore.getState().jog(2, direction, scale, 'base');
 }
 
 function handleKey(e: KeyboardEvent): boolean {

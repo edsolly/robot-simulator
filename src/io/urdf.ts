@@ -21,9 +21,6 @@ export interface UrdfImportResult {
   missingMeshes: string[];
 }
 
-/** Blob URLs owned by the currently loaded URDF robot. */
-let activeUrls: string[] = [];
-
 function revoke(urls: string[]): void {
   for (const u of urls) URL.revokeObjectURL(u);
 }
@@ -99,18 +96,17 @@ export async function buildUrdfImport(files: File[]): Promise<UrdfImportResult> 
   };
 }
 
-/** Imports a URDF into the store, replacing the current robot. */
+/**
+ * Imports a URDF into the store, replacing the current robot. The store owns
+ * the blob URLs from here on and revokes them when the robot is replaced.
+ */
 export async function importUrdf(files: File[]): Promise<UrdfImportResult> {
   const result = await buildUrdfImport(files);
-  const previous = activeUrls;
-  useSimStore.getState().setRobot(result.model, result.assets);
-  activeUrls = Object.values(result.assets.files);
-  revoke(previous);
+  try {
+    useSimStore.getState().setRobot(result.model, result.assets);
+  } catch (err) {
+    revoke(Object.values(result.assets.files));
+    throw err;
+  }
   return result;
-}
-
-/** Releases mesh blob URLs when switching away from a URDF robot. */
-export function releaseUrdfAssets(): void {
-  revoke(activeUrls);
-  activeUrls = [];
 }
