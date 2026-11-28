@@ -252,6 +252,13 @@ derivatives; Cartesian moves use finite differences of IK solutions and report
 a `PlanIssue` on unreachable points, limit violations, or joint jumps
 (configuration flips).
 
+Segment indexing: sample 0 is the program start and belongs to no segment;
+segment k covers samples `[end_{k-1} + 1, end_k]` (inclusive), so a move's
+initial state is the last sample of the previous segment (or sample 0). Every
+move starts and ends at rest. A Cartesian move with unreachable points still
+yields a best-effort trajectory plus an `unreachable` error issue; the
+trajectory is `null` only for invalid moves (e.g. a collinear arc).
+
 ### Collision
 
 ```ts
