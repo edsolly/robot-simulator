@@ -64,8 +64,10 @@ export interface JointLimits {
  *   L_0 = base,   TCP = L_n · tool
  *
  * Motion(axis, x) is a rotation by x about `axis` (revolute) or a translation
- * of x along `axis` (prismatic). For standard DH, `pre` is identity, axis is +Z
- * and `post` = Rz(θ)·Tz(d)·Tx(a)·Rx(α).
+ * of x along `axis` (prismatic). For a standard-DH revolute joint, `pre` is
+ * identity, axis is +Z, `offset` = θ and `post` = Tz(d)·Tx(a)·Rx(α), so
+ * Motion·post = Rz(θ + q)·Tz(d)·Tx(a)·Rx(α). See docs/KINEMATICS.md for the
+ * other cases.
  */
 export interface Joint {
   name: string;

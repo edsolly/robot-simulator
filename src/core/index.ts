@@ -1,152 +1,127 @@
 /**
- * Public API of the kinematics core (docs/ARCHITECTURE.md §5).
- *
- * SCAFFOLD: every function below is a typed placeholder. The kinematics owner
- * replaces this file with re-exports from the implementation modules, keeping
- * the exact signatures.
+ * Public API of the kinematics core (docs/ARCHITECTURE.md §5). Other folders
+ * import src/core only through this barrel (alias `@core`).
  */
-import type {
-  AnalyticSolution,
-  CollisionOptions,
-  CollisionReport,
-  DHConvention,
-  DHRow,
-  FKResult,
-  IKOptions,
-  IKResult,
-  JacobianAnalysis,
-  JointVector,
-  Mat4,
-  Matrix,
-  Obstacle,
-  PlanResult,
-  Pose,
-  Program,
-  Quat,
-  RobotModel,
-  SceneFile,
-  Shape,
-  Trajectory,
-  TrajectorySample,
-  Twist,
-  Vec3,
-} from './types';
-
 export * from './types';
 
-const todo = (name: string): never => {
-  throw new Error(`core: ${name} is not implemented yet`);
-};
-
 // --- math -------------------------------------------------------------------
-export const mat4Identity = (): Mat4 => todo('mat4Identity');
-export const mat4Multiply = (_a: Mat4, _b: Mat4): Mat4 => todo('mat4Multiply');
-export const mat4Invert = (_m: Mat4): Mat4 => todo('mat4Invert');
-export const mat4FromPose = (_p: Pose): Mat4 => todo('mat4FromPose');
-export const poseFromMat4 = (_m: Mat4): Pose => todo('poseFromMat4');
-export const mat4Translation = (_m: Mat4): Vec3 => todo('mat4Translation');
-export const quatFromMat4 = (_m: Mat4): Quat => todo('quatFromMat4');
-export const mat4FromQuat = (_q: Quat, _t?: Vec3): Mat4 => todo('mat4FromQuat');
-export const rpyFromMat4 = (_m: Mat4): Vec3 => todo('rpyFromMat4');
-export const mat4FromRPY = (_rpy: Vec3, _t?: Vec3): Mat4 => todo('mat4FromRPY');
-export const quatSlerp = (_a: Quat, _b: Quat, _t: number): Quat => todo('quatSlerp');
-export const rotationAngleBetween = (_a: Mat4, _b: Mat4): number => todo('rotationAngleBetween');
+export {
+  mat4Identity,
+  mat4Clone,
+  mat4Multiply,
+  mat4MultiplyInto,
+  mat4Chain,
+  mat4Invert,
+  mat4InvertRigid,
+  mat4FromRotationTranslation,
+  mat4Rotation,
+  mat4Translation,
+  mat4Column,
+  mat4TransformPoint,
+  mat4TransformVector,
+  mat4FromTranslation,
+  mat4RotX,
+  mat4RotY,
+  mat4RotZ,
+  mat4AxisAngle,
+  mat4FromZAxis,
+  mat4ApproxEqual,
+  mat4IsRigid,
+} from './math/mat4';
+export {
+  quatFromMat4,
+  mat4FromQuat,
+  quatSlerp,
+  quatMultiply,
+  quatConjugate,
+  quatNormalize,
+  quatCanonical,
+  quatFromAxisAngle,
+  quatAngleBetween,
+  quatRotateVector,
+  poseFromMat4,
+  mat4FromPose,
+} from './math/quat';
+export {
+  rpyFromMat4,
+  mat4FromRPY,
+  rotationAngleBetween,
+  rotationErrorVector,
+  mat4FromRotationVector,
+  wrapAngle,
+} from './math/rotations';
+export {
+  matCreate,
+  matIdentity,
+  matFromRows,
+  matToRows,
+  matGet,
+  matMul,
+  matMulVec,
+  matTranspose,
+  svd,
+  symmetricEigen,
+  dampedPseudoInverse,
+  pseudoInverse,
+  solveLinear,
+} from './math/linalg';
+export type { SVDResult, EigenResult } from './math/linalg';
+export { createRng } from './math/prng';
 
 // --- robots -----------------------------------------------------------------
-export interface CompileDHOptions {
-  id?: string;
-  name?: string;
-  description?: string;
-  base?: Mat4;
-  tool?: Mat4;
-  home?: JointVector;
-  /** Radius used to generate link visuals and collision capsules (m). */
-  linkRadius?: number;
-}
-export const compileDH = (
-  _convention: DHConvention,
-  _rows: DHRow[],
-  _opts?: CompileDHOptions,
-): RobotModel => todo('compileDH');
-export const parseURDF = (
-  _xml: string,
-  _opts?: { baseLink?: string; tipLink?: string },
-): RobotModel => todo('parseURDF');
-export const BUILTIN_ROBOTS: readonly RobotModel[] = [];
-export const getBuiltinRobot = (_id: string): RobotModel | undefined => todo('getBuiltinRobot');
-export const clampToLimits = (_model: RobotModel, _q: JointVector): JointVector =>
-  todo('clampToLimits');
-export const withinLimits = (_model: RobotModel, _q: JointVector, _tol?: number): boolean =>
-  todo('withinLimits');
+export { compileDH, dhRowToJoint } from './robot/dh';
+export type { CompileDHOptions } from './robot/dh';
+export { parseURDF, URDFParseError } from './robot/urdf';
+export type { ParseURDFOptions } from './robot/urdf';
+export { BUILTIN_ROBOTS, getBuiltinRobot } from './robot/library';
+export { clampToLimits, withinLimits, normalizeIntoLimits } from './robot/limits';
+export { autoShapes, detectSphericalWrist, estimateReach } from './robot/geometry';
 
 // --- kinematics ---------------------------------------------------------------
-export const forwardKinematics = (_model: RobotModel, _q: JointVector): FKResult =>
-  todo('forwardKinematics');
-export const tcpPose = (_model: RobotModel, _q: JointVector): Mat4 => todo('tcpPose');
-export const jacobian = (_model: RobotModel, _q: JointVector, _frame?: 'base' | 'tool'): Matrix =>
-  todo('jacobian');
-export const analyzeJacobian = (_model: RobotModel, _q: JointVector): JacobianAnalysis =>
-  todo('analyzeJacobian');
+export { forwardKinematics, tcpPose, flangePose } from './kinematics/fk';
+export { jacobian, jacobianFromFK } from './kinematics/jacobian';
+export { analyzeJacobian, analyzeJacobianFromFK, singularityMeasures } from './kinematics/analysis';
 
 // --- inverse kinematics -------------------------------------------------------
-export const DEFAULT_IK_OPTIONS: IKOptions = {
-  maxIterations: 100,
-  positionTolerance: 1e-5,
-  orientationTolerance: 1e-4,
-  damping: 0.05,
-  orientationWeight: 0.3,
-  positionOnly: false,
-  respectLimits: true,
-};
-export const solveIK = (
-  _model: RobotModel,
-  _target: Mat4,
-  _seed: JointVector,
-  _opts?: Partial<IKOptions>,
-): IKResult => todo('solveIK');
-export const supportsAnalyticIK = (_model: RobotModel): boolean => todo('supportsAnalyticIK');
-export const solveAnalyticIK = (_model: RobotModel, _target: Mat4): AnalyticSolution[] =>
-  todo('solveAnalyticIK');
-export const jogCartesian = (
-  _model: RobotModel,
-  _q: JointVector,
-  _twist: Twist,
-  _frame: 'base' | 'tool',
-): JointVector => todo('jogCartesian');
+export { DEFAULT_IK_OPTIONS, solveIK } from './ik/dls';
+export { supportsAnalyticIK, solveAnalyticIK } from './ik/analytic';
+export { jogCartesian } from './ik/jog';
 
 // --- trajectories -------------------------------------------------------------
-export const planProgram = (
-  _model: RobotModel,
-  _program: Program,
-  _opts?: { dt?: number },
-): PlanResult => todo('planProgram');
-export const sampleTrajectory = (_traj: Trajectory, _t: number): TrajectorySample =>
-  todo('sampleTrajectory');
+export { planProgram } from './trajectory/planner';
+export type { PlanOptions } from './trajectory/planner';
+export { sampleTrajectory } from './trajectory/sample';
+export {
+  cubicSegment,
+  quinticSegment,
+  trapezoidalSegment,
+  syncSegment,
+  cubicTimeScaling,
+  quinticTimeScaling,
+  trapezoidalTimeScaling,
+} from './trajectory/profiles';
+export type { Segment, TimeScaling } from './trajectory/profiles';
+export {
+  linearCartesianPath,
+  circularCartesianPath,
+  arcThroughPoints,
+} from './trajectory/cartesian';
+export type { CartesianPath } from './trajectory/cartesian';
 
 // --- collision ----------------------------------------------------------------
-export const checkCollisions = (
-  _model: RobotModel,
-  _fk: FKResult,
-  _obstacles: Obstacle[],
-  _opts?: Partial<CollisionOptions>,
-): CollisionReport => todo('checkCollisions');
-export const shapeDistance = (_a: Shape, _poseA: Mat4, _b: Shape, _poseB: Mat4): number =>
-  todo('shapeDistance');
+export { checkCollisions, DEFAULT_COLLISION_OPTIONS } from './collision/check';
+export { shapeDistance, boundingRadius } from './collision/distance';
 
 // --- workspace ----------------------------------------------------------------
-export const sampleWorkspace = (_model: RobotModel, _count: number, _seed?: number): Float32Array =>
-  todo('sampleWorkspace');
+export { sampleWorkspace } from './workspace/sampler';
 
 // --- io -----------------------------------------------------------------------
-export class SceneParseError extends Error {
-  override name = 'SceneParseError';
-}
-export const serializeScene = (_scene: SceneFile): string => todo('serializeScene');
-export const parseSceneFile = (_text: string): SceneFile => todo('parseSceneFile');
-export const serializeProgram = (_p: Program): string => todo('serializeProgram');
-export const parseProgram = (_text: string): Program => todo('parseProgram');
-export const trajectoryToCSV = (_traj: Trajectory, _jointNames: string[]): string =>
-  todo('trajectoryToCSV');
-/** Rebuild a RobotModel from a scene file's robot entry. */
-export const robotFromSceneEntry = (_entry: SceneFile['robot']): RobotModel =>
-  todo('robotFromSceneEntry');
+export {
+  SceneParseError,
+  serializeScene,
+  parseSceneFile,
+  serializeProgram,
+  parseProgram,
+  robotFromSceneEntry,
+} from './fileio/scene';
+export { trajectoryToCSV } from './fileio/csv';
