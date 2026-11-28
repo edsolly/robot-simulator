@@ -125,9 +125,9 @@ export interface SimState {
   setJogStep: (step: Partial<{ linear: number; angular: number }>) => void;
   /**
    * Joint frame: axis is the joint index. Base/tool frame: axis 0..5 is
-   * x, y, z, rx, ry, rz.
+   * x, y, z, rx, ry, rz. `frame` overrides the selected jog frame for this call.
    */
-  jog: (axis: number, direction: 1 | -1, scale?: number) => void;
+  jog: (axis: number, direction: 1 | -1, scale?: number, frame?: JogFrame) => void;
 
   // obstacles --------------------------------------------------------------
   obstacles: Obstacle[];
@@ -150,6 +150,7 @@ export interface SimState {
   selectMove: (id: string | null) => void;
   setProgramStartFromCurrent: () => void;
   setProgram: (program: Program) => void;
+  renameProgram: (name: string) => void;
   clearProgram: () => void;
   replan: () => void;
   playback: PlaybackState;
@@ -294,6 +295,14 @@ export const useSimStore = create<SimState>()((set, get) => {
     ...initial,
     selectedJoint: 0,
     setRobot: (model, assets = null) => {
+      // Release mesh blob URLs owned by the robot being replaced.
+      const previous = get().urdfAssets;
+      if (previous && previous !== assets && typeof URL.revokeObjectURL === 'function') {
+        const keep = new Set(Object.values(assets?.files ?? {}));
+        for (const url of Object.values(previous.files)) {
+          if (!keep.has(url)) URL.revokeObjectURL(url);
+        }
+      }
       workspaceWorker?.terminate();
       workspaceWorker = null;
       const q = [...model.home];
@@ -393,8 +402,9 @@ export const useSimStore = create<SimState>()((set, get) => {
     jogStep: { linear: 0.005, angular: (1 * Math.PI) / 180 },
     setJogFrame: (jogFrame) => set({ jogFrame }),
     setJogStep: (step) => set({ jogStep: { ...get().jogStep, ...step } }),
-    jog: (axis, direction, scale = 1) => {
-      const { robot, q, jogFrame, jogStep } = get();
+    jog: (axis, direction, scale = 1, frame) => {
+      const { robot, q, jogStep } = get();
+      const jogFrame = frame ?? get().jogFrame;
       if (jogFrame === 'joint') {
         if (axis < 0 || axis >= q.length) return;
         const step = isPrismatic(robot, axis) ? jogStep.linear : jogStep.angular;
@@ -509,6 +519,7 @@ export const useSimStore = create<SimState>()((set, get) => {
       });
       get().replan();
     },
+    renameProgram: (name) => set({ program: { ...get().program, name } }),
     clearProgram: () => {
       set({
         program: emptyProgram(get().robot),
