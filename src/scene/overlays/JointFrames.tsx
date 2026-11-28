@@ -10,6 +10,7 @@ import {
   type BufferGeometry,
 } from 'three';
 import { useSimStore } from '@state';
+import { toOverlayLayer } from '../layers';
 
 const AXIS_COLORS = ['#ff4a4a', '#3ee07a', '#4a8dff'] as const;
 
@@ -53,7 +54,7 @@ function buildTriad(assets: TriadAssets): Group {
     axis.add(shaft, tip);
     g.add(axis);
   });
-  return g;
+  return toOverlayLayer(g);
 }
 
 /** RGB coordinate triads for every joint frame J_i and the TCP, with labels. */

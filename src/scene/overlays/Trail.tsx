@@ -11,6 +11,7 @@ import {
 } from 'three';
 import { TRAIL_CAPACITY, useSimStore } from '@state';
 import { COLORS } from '../materials';
+import { toOverlayLayer } from '../layers';
 
 const HEAD = new Color('#7ff3f7');
 const TAIL = new Color(COLORS.accent);
@@ -43,7 +44,7 @@ export function Trail() {
     l.frustumCulled = false;
     l.renderOrder = 5;
     l.userData.version = -1;
-    return l;
+    return toOverlayLayer(l);
   }, []);
 
   useEffect(

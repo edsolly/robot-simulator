@@ -11,6 +11,7 @@ import {
   type Texture,
 } from 'three';
 import { useSimStore } from '@state';
+import { toOverlayLayer } from '../layers';
 
 const STOPS = ['#1f4fff', '#14b8c4', '#7be08a', '#ffb020'].map((c) => new Color(c));
 
@@ -95,15 +96,15 @@ export function WorkspaceCloud() {
     geometry.computeBoundingSphere();
     const p = new Points(geometry, material);
     p.renderOrder = 3;
-    return p;
+    return toOverlayLayer(p);
   }, [points, material]);
 
   useEffect(() => () => object?.geometry.dispose(), [object]);
 
   useEffect(() => {
-    material.size = Math.max(reach, 0.3) * 0.014;
+    material.size = Math.max(reach, 0.3) * 0.0075;
     const n = points ? points.length / 3 : 0;
-    material.opacity = n > 40000 ? 0.35 : 0.55;
+    material.opacity = n > 40000 ? 0.3 : 0.45;
   }, [material, reach, points]);
 
   if (!object) return null;

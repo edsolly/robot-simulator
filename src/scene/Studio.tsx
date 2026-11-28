@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
-import { Environment, Grid, Lightformer } from '@react-three/drei';
+import { ContactShadows, Environment, Grid, Lightformer } from '@react-three/drei';
 import { Color, DirectionalLight, Fog, Object3D } from 'three';
 import { useSimStore } from '@state';
 import { COLORS } from './materials';
@@ -139,6 +139,7 @@ export function Backdrop() {
 /** Dark matte studio floor with a refined infinite grid (Three.js Y-up). */
 export function Floor() {
   const grid = useSimStore((s) => s.view.grid);
+  const performance = useSimStore((s) => s.view.performance);
   const reach = useSimStore((s) => s.robot.meta.reach);
   const span = Math.max(reach, 0.3);
   return (
@@ -152,15 +153,26 @@ export function Floor() {
           position={[0, 0.0005, 0]}
           args={[10, 10]}
           infiniteGrid
-          cellSize={0.1}
-          cellThickness={0.6}
+          cellSize={0.25}
+          cellThickness={1}
           cellColor={COLORS.gridCell}
           sectionSize={1}
           sectionThickness={1.1}
           sectionColor={COLORS.gridSection}
-          fadeDistance={span * 9}
-          fadeStrength={1.6}
+          fadeDistance={span * 7}
+          fadeStrength={1.4}
           followCamera={false}
+        />
+      )}
+      {!performance && (
+        <ContactShadows
+          position={[0, 0.001, 0]}
+          scale={span * 3}
+          far={span * 0.6}
+          blur={2.4}
+          opacity={0.6}
+          resolution={512}
+          color="#000000"
         />
       )}
     </group>

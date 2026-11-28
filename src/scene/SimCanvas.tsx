@@ -17,6 +17,7 @@ import { RobotView } from './robot/RobotView';
 import { Backdrop, Floor, Lighting } from './Studio';
 import { TcpGizmo } from './TcpGizmo';
 import { WorldFrame } from './WorldFrame';
+import { OVERLAY_LAYER } from './layers';
 
 /** Advances playback once per frame and registers the screenshot callback. */
 function Driver() {
@@ -65,6 +66,8 @@ function SceneContent() {
   );
 }
 
+const STRETCH_CSS = '.sim-canvas canvas{width:100%!important;height:100%!important}';
+
 const MAX_DPR = typeof window === 'undefined' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
 
 /**
@@ -78,8 +81,11 @@ export function SimCanvas() {
 
   return (
     <div
+      className="sim-canvas"
       style={{ position: 'relative', width: '100%', height: '100%', background: COLORS.background }}
     >
+      {/* Keep the canvas stretched to the container even before a resize is observed. */}
+      <style>{STRETCH_CSS}</style>
       <Canvas
         shadows="percentage"
         dpr={dpr}
@@ -90,7 +96,8 @@ export function SimCanvas() {
           alpha: false,
         }}
         camera={{ fov: 38, near: 0.01, far: 200, position: [2.4, 1.6, 2.2] }}
-        onCreated={({ gl }) => {
+        onCreated={({ gl, camera }) => {
+          camera.layers.enable(OVERLAY_LAYER);
           gl.toneMapping = ACESFilmicToneMapping;
           gl.toneMappingExposure = 1;
           gl.outputColorSpace = SRGBColorSpace;

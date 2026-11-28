@@ -6,6 +6,7 @@ import { useSimStore } from '@state';
 import { shapeGeometry } from '../geometry';
 import { COLORS } from '../materials';
 import { linkAttachFrame } from '../robot/linkVisuals';
+import { toOverlayLayer } from '../layers';
 
 interface CollisionLink {
   group: Group;
@@ -57,6 +58,7 @@ function build(robot: RobotModel) {
     root.add(group);
     return { group, wires, shells, wireMat, shellMat };
   });
+  toOverlayLayer(root);
   return {
     root,
     links,

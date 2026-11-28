@@ -8,6 +8,7 @@ import { poseFrom } from '../frame';
 import { shapeGeometry } from '../geometry';
 import { COLORS } from '../materials';
 import { registerGizmo } from '../interaction';
+import { gizmoToOverlayLayer } from '../layers';
 
 const COLLISION = new Color(COLORS.collision);
 const SELECTION = new Color(COLORS.selection);
@@ -127,6 +128,8 @@ export function Obstacles() {
   );
 
   useEffect(() => registerGizmo(() => controls.current), []);
+
+  useEffect(() => gizmoToOverlayLayer(controls.current));
 
   const selected = selectedId ? handles[selectedId] : undefined;
   const mode = gizmo === 'rotate' ? 'rotate' : 'translate';

@@ -12,8 +12,8 @@ import type { LinkShapeRole } from '@core';
 export const COLORS = {
   background: '#14171c',
   floor: '#1b1f25',
-  gridCell: '#2a3039',
-  gridSection: '#3b4554',
+  gridCell: '#5a6576',
+  gridSection: '#56657a',
   accent: '#22c3c9',
   collision: '#ff3b30',
   ok: '#3ddc84',

@@ -16,6 +16,7 @@ import { useSimStore } from '@state';
 import { registerGizmo } from './interaction';
 import { toMat4 } from './frame';
 import { COLORS } from './materials';
+import { gizmoToOverlayLayer, toOverlayLayer } from './layers';
 
 type GizmoImpl = ComponentRef<typeof TransformControls>;
 
@@ -62,6 +63,7 @@ export function TcpGizmo() {
     const g = new Group();
     g.add(sphere, ring);
     g.visible = false;
+    toOverlayLayer(g);
     return { group: g, mat, sphere, ring };
   }, []);
 
@@ -75,6 +77,8 @@ export function TcpGizmo() {
   );
 
   useEffect(() => registerGizmo(() => controls.current), []);
+
+  useEffect(() => gizmoToOverlayLayer(controls.current));
 
   const tmp = useMemo(
     () => ({

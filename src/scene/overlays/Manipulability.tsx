@@ -15,6 +15,7 @@ import {
 } from 'three';
 import { useSimStore } from '@state';
 import { COLORS } from '../materials';
+import { toOverlayLayer } from '../layers';
 
 const OK = new Color(COLORS.ok);
 const WARN = new Color(COLORS.warn);
@@ -27,7 +28,7 @@ function severityColor(severity: number, out: Color): Color {
 }
 
 /** Display scale from ellipsoid radii (m per rad) to metres on screen. */
-const ELLIPSOID_SCALE = 0.2;
+const ELLIPSOID_SCALE = 0.13;
 const MIN_RADIUS = 0.003;
 
 /**
@@ -64,6 +65,7 @@ export function ManipulabilityEllipsoid() {
     shell.renderOrder = 6;
     wire.renderOrder = 7;
     group.add(shell, wire);
+    toOverlayLayer(group);
     return { group, geometry, wire, shellMat, wireMat };
   }, []);
 
@@ -137,6 +139,7 @@ export function SingularityCue() {
     const group = new Group();
     group.add(mesh, inner);
     group.visible = false;
+    toOverlayLayer(group);
     return { group, geometry, inner, material, level: 0 };
   }, []);
 
