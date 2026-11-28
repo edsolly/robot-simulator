@@ -1,0 +1,95 @@
+/* Design tokens. The app is dark-only; values are tuned for glass panels over the 3D view. */
+:root {
+  color-scheme: dark;
+
+  --bg: #0b0e13;
+  --surface-0: rgba(14, 18, 25, 0.72);
+  --surface-1: rgba(22, 27, 36, 0.78);
+  --surface-2: rgba(32, 39, 51, 0.82);
+  --surface-3: rgba(44, 53, 68, 0.9);
+  --surface-solid: #121720;
+  --surface-hover: rgba(255, 255, 255, 0.05);
+  --surface-active: rgba(255, 255, 255, 0.09);
+
+  --border: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.26);
+
+  --text: #e6eaf0;
+  --text-2: #a3adbb;
+  --text-3: #6f7a8a;
+
+  --accent: #5aa9ff;
+  --accent-strong: #3d8ff0;
+  --accent-soft: rgba(90, 169, 255, 0.16);
+  --accent-text: #0b1220;
+
+  --ok: #3ecf8e;
+  --ok-soft: rgba(62, 207, 142, 0.14);
+  --warn: #f5b544;
+  --warn-soft: rgba(245, 181, 68, 0.15);
+  --danger: #ff6464;
+  --danger-soft: rgba(255, 100, 100, 0.15);
+
+  --font-sans:
+    'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-mono:
+    'JetBrains Mono', ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Segoe UI Mono', Menlo,
+    Consolas, monospace;
+
+  --fs-xs: 10.5px;
+  --fs-sm: 11.5px;
+  --fs-md: 12.5px;
+  --fs-lg: 14px;
+
+  --radius-sm: 5px;
+  --radius: 8px;
+  --radius-lg: 12px;
+
+  --topbar-h: 48px;
+  --dock-w-left: 320px;
+  --dock-w-right: 344px;
+  --gap: 10px;
+
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+  --blur: blur(14px) saturate(140%);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --focus-ring: 0 0 0 2px rgba(90, 169, 255, 0.55);
+}
+
+@media (min-width: 1700px) {
+  :root {
+    --dock-w-left: 344px;
+    --dock-w-right: 372px;
+    --fs-md: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ease: steps(1);
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}

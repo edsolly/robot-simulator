@@ -1,2 +1,4 @@
-// SCAFFOLD — replaced by the ui owner. Must export <AppShell viewport={...}/>.
-export { AppShell } from './AppShell';
+/** UI layer: docks, panels, plots and the application shell. */
+export { AppShell, RosBridgeController } from './AppShell';
+export { SHORTCUTS } from './shortcuts';
+export type { ShortcutDoc } from './shortcuts';
