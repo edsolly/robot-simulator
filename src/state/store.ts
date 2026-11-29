@@ -298,16 +298,17 @@ const shapeHalfHeight = (shape: Shape): number => {
   }
 };
 
-const defaultShape = (kind: ObstacleKind): Shape => {
+/** Fixture shape, scaled by k so it suits the robot's size (k = 1 for a ~1.1 m arm). */
+const defaultShape = (kind: ObstacleKind, k = 1): Shape => {
   switch (kind) {
     case 'box':
-      return { kind: 'box', halfExtents: [0.1, 0.1, 0.1] };
+      return { kind: 'box', halfExtents: [0.1 * k, 0.1 * k, 0.1 * k] };
     case 'sphere':
-      return { kind: 'sphere', radius: 0.1 };
+      return { kind: 'sphere', radius: 0.1 * k };
     case 'cylinder':
-      return { kind: 'cylinder', radius: 0.08, halfHeight: 0.15 };
+      return { kind: 'cylinder', radius: 0.08 * k, halfHeight: 0.15 * k };
     case 'capsule':
-      return { kind: 'capsule', radius: 0.06, halfHeight: 0.12 };
+      return { kind: 'capsule', radius: 0.06 * k, halfHeight: 0.12 * k };
   }
 };
 
@@ -623,11 +624,15 @@ export const useSimStore = create<SimState>()((set, get) => {
           },
         };
       } else {
+        const k = Math.min(1, get().robot.meta.reach / 1.1);
         obstacle = {
           id,
           name: `${kind[0]!.toUpperCase()}${kind.slice(1)} ${n}`,
-          shape: defaultShape(kind),
-          pose: { position: [0.45, 0.25 * ((n % 3) - 1), 0.15], quaternion: [0, 0, 0, 1] },
+          shape: defaultShape(kind, k),
+          pose: {
+            position: [0.45 * k, 0.25 * k * ((n % 3) - 1), 0.15 * k],
+            quaternion: [0, 0, 0, 1],
+          },
         };
       }
       set({ obstacles: [...existing, obstacle], selectedObstacleId: id });
