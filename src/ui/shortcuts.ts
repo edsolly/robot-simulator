@@ -22,7 +22,7 @@ export const SHORTCUTS: ShortcutDoc[] = [
   { keys: ['W'], action: 'Gizmo: translate', group: 'Robot' },
   { keys: ['E'], action: 'Gizmo: rotate', group: 'Robot' },
   { keys: ['Q'], action: 'Gizmo: off', group: 'Robot' },
-  { keys: ['C'], action: 'Open / close gripper (robots with a claw)', group: 'Robot' },
+  { keys: ['C'], action: 'Open / close the gripper (or toggle suction)', group: 'Robot' },
   { keys: ['F'], action: 'Focus camera on TCP', group: 'View' },
   { keys: ['I'], action: 'Isometric view (also Numpad 5 / 0)', group: 'View' },
   { keys: ['Numpad 1'], action: 'Front view', group: 'View' },

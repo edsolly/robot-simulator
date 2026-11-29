@@ -9,6 +9,7 @@ import { Panel, SubSection } from '../components/Panel';
 import { fmt, mm } from '../format';
 import { toast } from '../uiStore';
 import { DHEditor } from './DHEditor';
+import { GripperPicker } from './GripperPicker';
 
 const CUSTOM = '__custom__';
 
@@ -194,6 +195,9 @@ export function RobotPanel() {
   return (
     <Panel id="robot" title="Robot" icon="robot">
       <RobotPicker />
+      <SubSection id="robot.gripper" title="Gripper" defaultOpen>
+        <GripperPicker />
+      </SubSection>
       <SubSection id="robot.dh" title="DH parameters">
         <DHEditor key={robotId} />
       </SubSection>

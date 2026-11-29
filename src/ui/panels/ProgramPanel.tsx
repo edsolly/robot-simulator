@@ -17,6 +17,8 @@ import {
 } from '../components/controls';
 import { Group, Panel } from '../components/Panel';
 import { fmt, M2MM, MM2M } from '../format';
+import { gripperLabels } from '../gripper';
+import type { GripperLabels } from '../gripper';
 
 const MOVE_ICON: Record<MoveType, IconName> = {
   joint: 'moveJoint',
@@ -34,7 +36,7 @@ const MOVE_NAME: Record<MoveType, string> = {
   gripper: 'GRIP',
 };
 
-function moveSummary(m: Move): string {
+function moveSummary(m: Move, labels: GripperLabels): string {
   switch (m.type) {
     case 'joint':
       return `${m.profile} · ${fmt(m.speed * 100, 0)}%`;
@@ -44,7 +46,7 @@ function moveSummary(m: Move): string {
     case 'wait':
       return `${fmt(m.duration, 2)} s`;
     case 'gripper':
-      return `${m.action === 'open' ? 'Open' : 'Close'} · ${fmt(m.duration, 1)} s`;
+      return `${m.action === 'open' ? labels.open : labels.close} · ${fmt(m.duration, 1)} s`;
   }
 }
 
@@ -72,6 +74,7 @@ function useSegmentDuration(moveId: string): number | null {
 function MoveEditor({ move, index, count }: { move: Move; index: number; count: number }) {
   const updateMove = useSimStore((s) => s.updateMove);
   const touchUp = useSimStore((s) => s.touchUpMove);
+  const labels = gripperLabels(useSimStore((s) => s.robot.gripper?.kind));
   const removeMove = useSimStore((s) => s.removeMove);
   const reorder = useSimStore((s) => s.reorderMove);
   const setQ = useSimStore((s) => s.setQ);
@@ -163,8 +166,8 @@ function MoveEditor({ move, index, count }: { move: Move; index: number; count: 
               value={move.action}
               onChange={(action) => updateMove(move.id, { action })}
               options={[
-                { value: 'open', label: 'Open', tip: 'Release any held part' },
-                { value: 'close', label: 'Close', tip: 'Grasp a part between the fingers' },
+                { value: 'open', label: labels.open, tip: labels.openHint },
+                { value: 'close', label: labels.close, tip: labels.closeHint },
               ]}
             />
             <label className="field-label">Duration</label>
@@ -272,6 +275,7 @@ const MoveRow = memo(function MoveRow({
 }: MoveRowProps) {
   const select = useSimStore((s) => s.selectMove);
   const duration = useSegmentDuration(move.id);
+  const labels = gripperLabels(useSimStore((s) => s.robot.gripper?.kind));
   return (
     <li
       className={`move ${selected ? 'is-selected' : ''} ${active ? 'is-active' : ''} ${dragOver ? 'is-dragover' : ''}`}
@@ -311,7 +315,7 @@ const MoveRow = memo(function MoveRow({
             {MOVE_NAME[move.type]}
           </span>
           <span className="move-label">{move.label ?? `${MOVE_NAME[move.type]} ${index + 1}`}</span>
-          <span className="move-params mono">{moveSummary(move)}</span>
+          <span className="move-params mono">{moveSummary(move, labels)}</span>
           {duration !== null && <span className="move-dur mono">{fmt(duration, 2)}s</span>}
           {issue && (
             <Icon
@@ -552,6 +556,7 @@ function ProgramHeader() {
   const setQ = useSimStore((s) => s.setQ);
   const playing = useSimStore((s) => s.playback.status === 'playing');
   const hasGripper = useSimStore((s) => !!s.robot.gripper);
+  const labels = gripperLabels(useSimStore((s) => s.robot.gripper?.kind));
 
   const addButtons: { type: MoveType; label: string; tip: string; disabled?: boolean }[] = [
     { type: 'joint', label: 'PTP', tip: 'Joint-space move to the current pose' },
@@ -562,8 +567,8 @@ function ProgramHeader() {
       type: 'gripper',
       label: 'Grip',
       tip: hasGripper
-        ? 'Gripper move: closes if the claw is open at this point in the program, otherwise opens'
-        : 'This robot has no gripper',
+        ? `Gripper move: ${labels.close.toLowerCase()} if the ${labels.noun} is ${labels.open === 'Open' ? 'open' : 'released'} at this point in the program, otherwise ${labels.open.toLowerCase()}`
+        : 'This robot has no gripper. Mount one in the Robot panel.',
       disabled: !hasGripper,
     },
   ];

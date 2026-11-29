@@ -14,7 +14,9 @@ export function RobotView() {
       ) : (
         <LinkShapeRobot key={robot.id} robot={robot} />
       )}
-      {robot.gripper && <Gripper key={`${robot.id}-gripper`} spec={robot.gripper} />}
+      {robot.gripper && (
+        <Gripper key={`${robot.id}-gripper-${robot.gripper.kind}`} spec={robot.gripper} />
+      )}
     </>
   );
 }
