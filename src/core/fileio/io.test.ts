@@ -243,3 +243,54 @@ describe('trajectoryToCSV', () => {
     expect(csv.split('\n')[0]).toContain('q_a_b,q_c_d,q_j3');
   });
 });
+
+describe('gripper fields in files', () => {
+  const withGripper: SceneFile = {
+    ...scene,
+    robot: { builtin: 'finch-f5' },
+    obstacles: [{ ...scene.obstacles[0]!, grabbable: true }, scene.obstacles[1]!],
+    program: {
+      ...program,
+      gripperStart: 0.5,
+      moves: [
+        ...program.moves,
+        { id: 'g', type: 'gripper', action: 'close', duration: 0.4, label: 'grip' },
+      ],
+    },
+  };
+
+  it('round-trips gripper moves, gripperStart and grabbable exactly', () => {
+    const text = serializeScene(withGripper);
+    const back = parseSceneFile(text);
+    expect(back).toEqual(withGripper);
+    expect(serializeScene(back)).toBe(text);
+    const p = parseProgram(serializeProgram(withGripper.program));
+    expect(p).toEqual(withGripper.program);
+  });
+
+  const badProgram = (mut: (p: Record<string, unknown>) => void, msg: RegExp) => {
+    const o = JSON.parse(serializeProgram(withGripper.program)) as {
+      program: Record<string, unknown>;
+    };
+    mut(o.program);
+    expect(() => parseProgram(JSON.stringify(o))).toThrow(msg);
+  };
+
+  it('validates gripper fields', () => {
+    badProgram((p) => (p.gripperStart = 2), /gripperStart must be in \[0, 1\]/);
+    badProgram((p) => (p.gripperStart = 'open'), /gripperStart must be a finite number/);
+    badProgram(
+      (p) => ((p.moves as { action: string }[])[5]!.action = 'squeeze'),
+      /moves\[5\]\.action must be "open" or "close"/,
+    );
+    badProgram(
+      (p) => ((p.moves as { duration: number }[])[5]!.duration = -1),
+      /moves\[5\]\.duration must be a number ≥ 0/,
+    );
+    const o = JSON.parse(serializeScene(withGripper)) as { obstacles: { grabbable: unknown }[] };
+    o.obstacles[0]!.grabbable = 'yes';
+    expect(() => parseSceneFile(JSON.stringify(o))).toThrow(
+      /obstacles\[0\]\.grabbable must be true or false/,
+    );
+  });
+});

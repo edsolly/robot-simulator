@@ -13,7 +13,7 @@ import type {
   Shape,
 } from '../types';
 import { mat4FromPose } from '../math/quat';
-import { posedShapes } from '../robot/geometry';
+import { posedShapes, shapesWithGripper } from '../robot/geometry';
 import { boundingRadius, shapeDistance } from './distance';
 
 interface Posed {
@@ -25,7 +25,12 @@ interface Posed {
 const centreDistance = (a: Mat4, b: Mat4) =>
   Math.hypot(a[12]! - b[12]!, a[13]! - b[13]!, a[14]! - b[14]!);
 
-export const DEFAULT_COLLISION_OPTIONS: CollisionOptions = { margin: 0, selfCollision: true };
+export const DEFAULT_COLLISION_OPTIONS: CollisionOptions = {
+  margin: 0,
+  selfCollision: true,
+  gripperOpening: 1,
+  attachedObstacleIds: [],
+};
 
 export const checkCollisions = (
   model: RobotModel,
@@ -40,8 +45,19 @@ export const checkCollisions = (
   const obstacleFlags: Record<string, boolean> = {};
   const pairs: CollisionPair[] = [];
 
-  const poses = posedShapes(model.collisionShapes, fk.linkFrames, fk.jointFrames);
-  const robot: Posed[][] = model.collisionShapes.map((list, li) =>
+  const gripperOpening = opts.gripperOpening ?? DEFAULT_COLLISION_OPTIONS.gripperOpening;
+  const attached = new Set(opts.attachedObstacleIds ?? []);
+  const lastLink = model.joints.length;
+  // Gripper shapes are appended to the last link (shape indices continue after
+  // the link's own collision shapes).
+  const shapes = shapesWithGripper(
+    model.collisionShapes,
+    model.joints,
+    model.gripper,
+    gripperOpening,
+  );
+  const poses = posedShapes(shapes, fk.linkFrames, fk.jointFrames);
+  const robot: Posed[][] = shapes.map((list, li) =>
     list.map((s, si) => ({
       shape: s.shape,
       pose: poses[li]![si]!,
@@ -49,11 +65,17 @@ export const checkCollisions = (
     })),
   );
 
-  for (const o of obstacles) {
+  let obstacleContact = false;
+  const posedObstacles = obstacles.map((o) => ({
+    o,
+    pose: mat4FromPose(o.pose),
+    bound: boundingRadius(o.shape),
+  }));
+  for (const { o, pose, bound } of posedObstacles) {
     obstacleFlags[o.id] = false;
-    const pose = mat4FromPose(o.pose);
-    const bound = boundingRadius(o.shape);
+    const held = attached.has(o.id);
     for (let li = 0; li < robot.length; li++) {
+      if (held && li === lastLink) continue;
       const list = robot[li]!;
       for (let si = 0; si < list.length; si++) {
         const p = list[si]!;
@@ -70,6 +92,31 @@ export const checkCollisions = (
           links[li] = true;
           obstacleFlags[o.id] = true;
         }
+      }
+    }
+  }
+
+  // Held objects against every other obstacle (a carried part can hit a fixture).
+  for (let i = 0; i < posedObstacles.length; i++) {
+    const A = posedObstacles[i]!;
+    for (let j = 0; j < posedObstacles.length; j++) {
+      const B = posedObstacles[j]!;
+      if (i === j || !attached.has(A.o.id)) continue;
+      // Each held/held pair once.
+      if (attached.has(B.o.id) && j < i) continue;
+      if (centreDistance(A.pose, B.pose) - A.bound - B.bound >= Math.max(margin, 0)) continue;
+      const d = shapeDistance(A.o.shape, A.pose, B.o.shape, B.pose);
+      if (d < margin) {
+        pairs.push({
+          a: { kind: 'obstacle', id: A.o.id },
+          b: { kind: 'obstacle', id: B.o.id },
+          distance: d,
+        });
+      }
+      if (d < 0) {
+        obstacleFlags[A.o.id] = true;
+        obstacleFlags[B.o.id] = true;
+        obstacleContact = true;
       }
     }
   }
@@ -106,7 +153,7 @@ export const checkCollisions = (
   }
 
   return {
-    colliding: links.some(Boolean),
+    colliding: obstacleContact || links.some(Boolean),
     links,
     obstacles: obstacleFlags,
     pairs,

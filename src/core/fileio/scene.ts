@@ -73,6 +73,9 @@ const nonNegative = (v: unknown, path: string): number => {
   return x >= 0 ? x : fail(path, 'must be a number ≥ 0');
 };
 
+const bool = (v: unknown, path: string): boolean =>
+  typeof v === 'boolean' ? v : fail(path, 'must be true or false');
+
 const str = (v: unknown, path: string): string =>
   typeof v === 'string' ? v : fail(path, 'must be a string');
 
@@ -130,6 +133,7 @@ const obstacle = (v: unknown, path: string): Obstacle => {
     name: str(o.name, `${path}.name`),
     shape: shape(o.shape, `${path}.shape`),
     pose: pose(o.pose, `${path}.pose`),
+    ...(o.grabbable === undefined ? {} : { grabbable: bool(o.grabbable, `${path}.grabbable`) }),
   };
 };
 
@@ -190,10 +194,24 @@ const move = (v: unknown, path: string): Move => {
         ...optionalLabel(o, path),
         duration: nonNegative(o.duration, `${path}.duration`),
       };
+    case 'gripper':
+      if (o.action !== 'open' && o.action !== 'close') {
+        return fail(
+          `${path}.action`,
+          `must be "open" or "close" (found ${JSON.stringify(o.action)})`,
+        );
+      }
+      return {
+        id,
+        type: 'gripper',
+        ...optionalLabel(o, path),
+        action: o.action,
+        duration: nonNegative(o.duration, `${path}.duration`),
+      };
     default:
       return fail(
         `${path}.type`,
-        `must be "joint", "linear", "circular" or "wait" (found ${JSON.stringify(o.type)})`,
+        `must be "joint", "linear", "circular", "wait" or "gripper" (found ${JSON.stringify(o.type)})`,
       );
   }
 };
@@ -207,7 +225,17 @@ export const validateProgram = (v: unknown, path = 'program'): Program => {
     if (ids.has(m.id)) fail(`${path}.moves[${i}].id`, `duplicates id "${m.id}"`);
     ids.add(m.id);
   });
-  return { name: str(o.name, `${path}.name`), start: numArray(o.start, `${path}.start`), moves };
+  const program: Program = {
+    name: str(o.name, `${path}.name`),
+    start: numArray(o.start, `${path}.start`),
+    moves,
+  };
+  if (o.gripperStart !== undefined) {
+    const g = finite(o.gripperStart, `${path}.gripperStart`);
+    if (g < 0 || g > 1) fail(`${path}.gripperStart`, 'must be in [0, 1]');
+    program.gripperStart = g;
+  }
+  return program;
 };
 
 const limits = (v: unknown, path: string): JointLimits => {

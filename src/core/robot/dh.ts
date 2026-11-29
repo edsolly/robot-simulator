@@ -13,6 +13,7 @@
  */
 import type {
   DHConvention,
+  GripperSpec,
   DHRow,
   Joint,
   JointLimits,
@@ -43,6 +44,8 @@ export interface CompileDHOptions {
   linkRadius?: number;
   /** Rated payload (kg), stored in meta. */
   payloadKg?: number;
+  /** Gripper mounted on the flange (the flange end is then left free of auto shapes). */
+  gripper?: GripperSpec;
 }
 
 const ZAXIS: [number, number, number] = [0, 0, 1];
@@ -147,13 +150,14 @@ export const assembleModel = (args: {
   home?: JointVector;
   linkRadius?: number;
   payloadKg?: number;
+  gripper?: GripperSpec;
   linkShapes?: RobotModel['linkShapes'];
   collisionShapes?: RobotModel['collisionShapes'];
 }): RobotModel => {
   const { joints, base, tool } = args;
   const size = chainLength(joints, tool);
   const radius = args.linkRadius ?? Math.min(0.07, Math.max(0.015, 0.035 * size));
-  const auto = autoShapes(joints, tool, radius);
+  const auto = autoShapes(joints, tool, radius, { gripper: args.gripper !== undefined });
   const partial: RobotModel = {
     id: args.id,
     name: args.name,
@@ -168,6 +172,7 @@ export const assembleModel = (args: {
     meta: { sphericalWrist: false, reach: 0 },
   };
   if (args.description !== undefined) partial.description = args.description;
+  if (args.gripper) partial.gripper = { ...args.gripper };
   partial.home = args.home
     ? clampToLimits({ ...partial, home: defaultHome(joints) }, args.home)
     : defaultHome(joints);
@@ -205,5 +210,6 @@ export const compileDH = (
     ...(opts.home ? { home: opts.home } : {}),
     ...(opts.linkRadius !== undefined ? { linkRadius: opts.linkRadius } : {}),
     ...(opts.payloadKg !== undefined ? { payloadKg: opts.payloadKg } : {}),
+    ...(opts.gripper ? { gripper: opts.gripper } : {}),
   });
 };

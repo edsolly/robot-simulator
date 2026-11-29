@@ -7,6 +7,10 @@
  */
 import type {
   CircularMove,
+  GraspInterval,
+  GripperMove,
+  Obstacle,
+  Pose,
   JointMove,
   JointVector,
   LinearMove,
@@ -19,20 +23,24 @@ import type {
   TrajectorySample,
   TrajectorySegment,
 } from '../types';
-import { mat4FromPose } from '../math/quat';
-import { mat4Translation } from '../math/mat4';
+import { mat4FromPose, poseFromMat4 } from '../math/quat';
+import { mat4Multiply, mat4Translation } from '../math/mat4';
+import { findGraspTarget } from '../robot/gripper';
 import { tcpPose } from '../kinematics/fk';
 import { clampToLimits, withinLimits } from '../robot/limits';
 import { DEFAULT_IK_OPTIONS, solveIKInternal } from '../ik/dls';
-import { syncSegment } from './profiles';
+import { syncSegment, trapezoidalTimeScaling } from './profiles';
 import { circularCartesianPath, linearCartesianPath, type CartesianPath } from './cartesian';
 
 export interface PlanOptions {
   /** Sample period (s). Default 0.01. */
   dt?: number;
   /** Obstacle layout used to detect grasps (Trajectory.grasps). */
-  obstacles?: import('../types').Obstacle[];
+  obstacles?: Obstacle[];
 }
+
+/** Gripper opening acceleration in full strokes per strokeTime² (max rate after 5 % of a stroke). */
+const GRIPPER_ACCEL = 20;
 
 const stepsFor = (duration: number, dt: number) => Math.max(1, Math.ceil(duration / dt - 1e-9));
 
@@ -79,10 +87,121 @@ export const planProgram = (
   const vmax = model.joints.map((j) => j.limits.maxVelocity);
   const amax = model.joints.map((j) => j.limits.maxAcceleration);
 
-  const push = (s: TrajectorySample) => {
+  // Gripper channel: opening per sample (constant 1 without a gripper).
+  const spec = model.gripper;
+  let opening = spec ? Math.max(0, Math.min(1, program.gripperStart ?? 1)) : 1;
+  const gripper: number[] = [opening];
+
+  const push = (s: TrajectorySample, g = opening) => {
     q.push(s.q);
     qd.push(s.qd);
     qdd.push(s.qdd);
+    gripper.push(g);
+  };
+
+  // Grasp bookkeeping: current object poses (releases move them) and the held object.
+  const objectPoses = new Map<string, Pose>((opts.obstacles ?? []).map((o) => [o.id, o.pose]));
+  const grasps: GraspInterval[] = [];
+  interface Holding {
+    obstacleId: string;
+    offset: Mat4;
+    contactOpening: number;
+    startIndex: number;
+  }
+  let holding: Holding | null = null;
+
+  const rest = (): TrajectorySample => ({
+    q: [...cursor],
+    qd: new Array<number>(n).fill(0),
+    qdd: new Array<number>(n).fill(0),
+  });
+
+  const planGripper = (m: GripperMove): boolean => {
+    if (!(m.duration >= 0) || !Number.isFinite(m.duration)) {
+      issue({
+        moveId: m.id,
+        kind: 'invalid-move',
+        severity: 'error',
+        message: 'Gripper move duration must be ≥ 0.',
+      });
+      return false;
+    }
+    if (m.action !== 'open' && m.action !== 'close') {
+      issue({
+        moveId: m.id,
+        kind: 'invalid-move',
+        severity: 'error',
+        message: 'Gripper action must be "open" or "close".',
+      });
+      return false;
+    }
+    if (!spec) {
+      issue({
+        moveId: m.id,
+        kind: 'invalid-move',
+        severity: 'warning',
+        message: 'This robot has no gripper; the gripper move acts as a wait.',
+      });
+      const steps = stepsFor(m.duration, dt);
+      for (let k = 1; k <= steps; k++) push(rest());
+      return true;
+    }
+    let target = m.action === 'open' ? 1 : 0;
+    let found: ReturnType<typeof findGraspTarget> = null;
+    if (m.action === 'close') {
+      if (holding) target = holding.contactOpening;
+      else if (opts.obstacles && opts.obstacles.length > 0) {
+        const current = opts.obstacles.map((o) => ({
+          ...o,
+          pose: objectPoses.get(o.id) ?? o.pose,
+        }));
+        found = findGraspTarget(model, tcpPose(model, cursor), current);
+        if (found) target = found.contactOpening;
+      }
+    } else if (holding) {
+      // Release: the object stays where the TCP left it.
+      const endIndex = q.length - 1;
+      grasps.push({
+        obstacleId: holding.obstacleId,
+        startIndex: holding.startIndex,
+        endIndex,
+        offset: holding.offset,
+      });
+      objectPoses.set(
+        holding.obstacleId,
+        poseFromMat4(mat4Multiply(tcpPose(model, cursor), holding.offset)),
+      );
+      holding = null;
+    }
+    const from = opening;
+    const delta = Math.abs(target - from);
+    // Opening rate never exceeds 1/strokeTime (a full stroke takes strokeTime);
+    // a short acceleration phase keeps the ramp smooth.
+    const ramp =
+      delta > 1e-12
+        ? trapezoidalTimeScaling(
+            1 / (spec.strokeTime * delta),
+            GRIPPER_ACCEL / (spec.strokeTime * spec.strokeTime * delta),
+          )
+        : null;
+    const stroke = ramp?.duration ?? 0;
+    const steps = stepsFor(Math.max(m.duration, stroke), dt);
+    const first = q.length;
+    for (let k = 1; k <= steps; k++) {
+      const s = ramp ? ramp.at(k * dt)[0] : 1;
+      push(rest(), from + (target - from) * s);
+    }
+    gripper[gripper.length - 1] = target;
+    opening = target;
+    if (found) {
+      // Attached once the fingers reach the object (end of the stroke).
+      const contact = Math.min(
+        q.length - 1,
+        first + Math.max(0, Math.ceil(stroke / dt - 1e-9) - 1),
+      );
+      holding = { ...found, startIndex: contact };
+    }
+    return true;
   };
 
   const ikOpts = { ...DEFAULT_IK_OPTIONS, maxIterations: 60 };
@@ -274,6 +393,9 @@ export const planProgram = (
       case 'circular':
         ok = planCartesian(m);
         break;
+      case 'gripper':
+        ok = planGripper(m);
+        break;
       case 'wait': {
         ok = m.duration >= 0 && Number.isFinite(m.duration);
         if (!ok) {
@@ -314,6 +436,26 @@ export const planProgram = (
   if (fatal) return { trajectory: null, issues };
 
   const N = q.length;
+  // Assigned inside planGripper; read through a widened alias.
+  const stillHeld = holding as Holding | null;
+  if (stillHeld) {
+    grasps.push({
+      obstacleId: stillHeld.obstacleId,
+      startIndex: stillHeld.startIndex,
+      endIndex: N - 1,
+      offset: stillHeld.offset,
+    });
+  }
+  // World poses of carried objects for every sample of each grasp interval.
+  for (const g of grasps) {
+    const count = g.endIndex - g.startIndex + 1;
+    const poses = new Float64Array(7 * count);
+    for (let k = 0; k < count; k++) {
+      const pose = poseFromMat4(mat4Multiply(tcpPose(model, q[g.startIndex + k]!), g.offset));
+      poses.set([...pose.position, ...pose.quaternion], 7 * k);
+    }
+    g.poses = poses;
+  }
   const t = new Float64Array(N);
   const tcp = new Float32Array(3 * N);
   for (let i = 0; i < N; i++) {
@@ -329,6 +471,8 @@ export const planProgram = (
     qdd,
     tcp,
     segments,
+    gripper: Float32Array.from(gripper),
+    grasps,
   };
   return { trajectory, issues };
 };

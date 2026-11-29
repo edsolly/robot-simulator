@@ -6,7 +6,7 @@ import { parseURDF } from '../robot/urdf';
 import { TEST_URDF } from '../robot/urdf.fixture';
 import { flangePose, forwardKinematics, tcpPose } from './fk';
 import { jacobian } from './jacobian';
-import { analyzeJacobian } from './analysis';
+import { analyzeJacobian, taskJacobian5 } from './analysis';
 import {
   mat4ApproxEqual,
   mat4AxisAngle,
@@ -119,17 +119,20 @@ describe('geometric Jacobian', () => {
 });
 
 describe('analyzeJacobian', () => {
-  it('manipulability = √det(J·Jᵀ) and singular values are consistent', () => {
+  it('manipulability = √det(J·Jᵀ) (task-Jacobian determinant for 5 joints) and singular values are consistent', () => {
     for (const r of BUILTIN_ROBOTS) {
       const q = r.home;
       const a = analyzeJacobian(r, q);
       const J = jacobian(r, q);
-      const JJt = matMul(J, matTranspose(J));
-      // det via LU of a 6×6 (solve-based product of pivots is internal; use SVD of JJᵀ instead)
-      const det = svd(JJt).S.reduce((p, s) => p * s, 1);
+      // √det(J·Jᵀ) for 6 joints; for 5 joints |det| of the 5×5 position + axis task Jacobian.
+      const n = r.joints.length;
+      const Jt = n >= 6 ? J : taskJacobian5(J, tcpPose(r, q), 1);
+      const G = matMul(Jt, matTranspose(Jt));
+      const det = svd(G).S.reduce((p, s) => p * s, 1);
       expect(a.manipulability).toBeCloseTo(Math.sqrt(det), 9);
-      expect(a.singularValues.length).toBe(6);
-      expect(a.conditionNumber).toBeCloseTo(a.singularValues[0]! / a.singularValues[5]!, 9);
+      expect(a.singularValues.length).toBe(Math.min(6, n));
+      expect(a.manipulability).toBeGreaterThan(1e-4);
+      expect(a.conditionNumber).toBeCloseTo(a.singularValues[0]! / a.singularValues[n - 1]!, 9);
     }
   });
 

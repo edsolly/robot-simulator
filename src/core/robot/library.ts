@@ -1,10 +1,11 @@
 /**
- * Built-in robot library. All three arms are original designs described by
+ * Built-in robot library. All arms are original designs described by
  * standard DH tables (see docs/KINEMATICS.md for the tables and frame sketches).
  */
-import type { DHRow, JointLimits, RobotModel } from '../types';
+import type { DHRow, GripperSpec, JointLimits, RobotModel } from '../types';
 import { mat4FromTranslation } from '../math/mat4';
 import { compileDH } from './dh';
+import { gripperToolTransform } from './gripper';
 
 const deg = (d: number) => (d * Math.PI) / 180;
 const H = Math.PI / 2;
@@ -88,7 +89,42 @@ const heron = compileDH('standard', HERON_ROWS, {
   payloadKg: 12,
 });
 
-export const BUILTIN_ROBOTS: readonly RobotModel[] = Object.freeze([kestrel, corvid, heron]);
+/** Finch F5 — compact tabletop 5-axis arm (yaw, pitch, pitch, roll, pitch) with a claw. */
+const FINCH_ROWS: DHRow[] = [
+  row('base_yaw', 0, -H, 0.1, 0, lim(-170, 170, 120, 360)),
+  row('shoulder', 0.22, 0, 0, -H, lim(-100, 100, 110, 330)),
+  row('elbow', 0, -H, 0, 0, lim(-160, 80, 130, 400)),
+  row('forearm_roll', 0, H, 0.2, 0, lim(-180, 180, 180, 540)),
+  row('wrist_pitch', 0, -H, 0, 0, lim(-115, 115, 180, 540)),
+];
+
+/** Claw sized for 20–50 mm parts. */
+export const FINCH_GRIPPER: GripperSpec = {
+  kind: 'claw',
+  palmLength: 0.045,
+  palmRadius: 0.028,
+  fingerLength: 0.055,
+  fingerWidth: 0.018,
+  fingerThickness: 0.008,
+  minGap: 0.005,
+  maxGap: 0.07,
+  strokeTime: 0.5,
+};
+
+const finch = compileDH('standard', FINCH_ROWS, {
+  id: 'finch-f5',
+  name: 'Finch F5',
+  description:
+    'Compact tabletop 5-axis arm with a two-finger claw for small parts (0.5 kg payload). ' +
+    'IK matches the grasp point and approach direction; the twist follows from the arm.',
+  tool: gripperToolTransform(FINCH_GRIPPER),
+  home: [0, deg(10), deg(30), 0, deg(50)],
+  payloadKg: 0.5,
+  linkRadius: 0.026,
+  gripper: FINCH_GRIPPER,
+});
+
+export const BUILTIN_ROBOTS: readonly RobotModel[] = Object.freeze([kestrel, corvid, heron, finch]);
 
 export const getBuiltinRobot = (id: string): RobotModel | undefined =>
   BUILTIN_ROBOTS.find((r) => r.id === id);

@@ -2,7 +2,8 @@
  * Geometry derived from a generic joint chain: stylised visual primitives,
  * collision capsules, self-collision exclusions, reach and wrist detection.
  */
-import type { Joint, JointVector, LinkShape, Mat4, RobotModel, Vec3 } from '../types';
+import type { GripperSpec, Joint, JointVector, LinkShape, Mat4, RobotModel, Vec3 } from '../types';
+import { gripperShapes } from './gripper';
 import {
   mat4Column,
   mat4FromTranslation,
@@ -65,7 +66,12 @@ export interface AutoShapes {
  * a base pedestal, the flange and a tool stub. Collision geometry uses capsules
  * that cover the same volumes (the pedestal is a cylinder).
  */
-export const autoShapes = (joints: Joint[], tool: Mat4, radius: number): AutoShapes => {
+export const autoShapes = (
+  joints: Joint[],
+  tool: Mat4,
+  radius: number,
+  opts: { gripper?: boolean } = {},
+): AutoShapes => {
   const n = joints.length;
   const linkShapes: LinkShape[][] = [];
   const collisionShapes: LinkShape[][] = [];
@@ -134,8 +140,9 @@ export const autoShapes = (joints: Joint[], tool: Mat4, radius: number): AutoSha
       });
     }
 
-    if (i === n) {
-      // Flange disc at L_n, facing along L_n's z axis, and a stub to the TCP.
+    if (i === n && !opts.gripper) {
+      // Flange disc at L_n, facing along L_n's z axis, and a stub to the TCP
+      // (omitted when a gripper is mounted: the gripper occupies the flange).
       const L = joint.post;
       const z = mat4Column(L, 2);
       const o = mat4Translation(L);
@@ -166,6 +173,25 @@ export const autoShapes = (joints: Joint[], tool: Mat4, radius: number): AutoSha
   return { linkShapes, collisionShapes };
 };
 
+/**
+ * Collision shapes with the gripper (at `opening`) appended to the last link,
+ * posed in J_n (flange = J_n · post_n).
+ */
+export const shapesWithGripper = (
+  shapes: LinkShape[][],
+  joints: Joint[],
+  spec: GripperSpec | undefined,
+  opening: number,
+): LinkShape[][] => {
+  const last = joints[joints.length - 1];
+  if (!spec || !last || shapes.length === 0) return shapes;
+  const extra = gripperShapes(spec, opening).map((s) => ({
+    ...s,
+    pose: mat4Multiply(last.post, s.pose),
+  }));
+  return shapes.map((list, i) => (i === shapes.length - 1 ? [...list, ...extra] : list));
+};
+
 /** World poses of every collision shape, indexed [link][shape]. */
 export const posedShapes = (
   shapes: LinkShape[][],
@@ -183,14 +209,21 @@ export const posedShapes = (
  * pose (e.g. i, i+2 around compact wrists).
  */
 export const computeAllowedPairs = (
-  model: Pick<RobotModel, 'joints' | 'base' | 'tool' | 'collisionShapes'>,
+  model: Pick<RobotModel, 'joints' | 'base' | 'tool' | 'collisionShapes' | 'gripper'>,
   home: JointVector,
   margin = 0.01,
 ): [number, number][] => {
   const n = model.joints.length;
   const pairs: [number, number][] = [];
   const fk = forwardKinematics({ ...(model as RobotModel), home }, home);
-  const posed = posedShapes(model.collisionShapes, fk.linkFrames, fk.jointFrames);
+  // Include the gripper at both extremes of its stroke.
+  const shapes = shapesWithGripper(
+    shapesWithGripper(model.collisionShapes, model.joints, model.gripper, 1),
+    model.joints,
+    model.gripper,
+    0,
+  );
+  const posed = posedShapes(shapes, fk.linkFrames, fk.jointFrames);
   for (let i = 0; i <= n; i++) {
     for (let j = i + 1; j <= n; j++) {
       if (j === i + 1) {
@@ -198,8 +231,8 @@ export const computeAllowedPairs = (
         continue;
       }
       let close = false;
-      const si = model.collisionShapes[i] ?? [];
-      const sj = model.collisionShapes[j] ?? [];
+      const si = shapes[i] ?? [];
+      const sj = shapes[j] ?? [];
       for (let a = 0; a < si.length && !close; a++) {
         for (let b = 0; b < sj.length && !close; b++) {
           const d = shapeDistance(si[a]!.shape, posed[i]![a]!, sj[b]!.shape, posed[j]![b]!);
@@ -304,14 +337,18 @@ export const detectSphericalWrist = (model: RobotModel): boolean => {
 
 /**
  * "Wrist point" for singularity analysis: the point on axis n−2 closest to axis
- * n−1 (the wrist centre for a spherical wrist), falling back to the origin of
- * J_{n−2}.
+ * n−1 (the wrist centre for a spherical wrist; for 5 joints the point on axis 4
+ * closest to axis 5), falling back to the origin of the first of the two axes'
+ * joint frames.
  */
 export const wristPoint = (model: RobotModel, jointFrames: Mat4[]): Vec3 | null => {
   const n = model.joints.length;
   if (n < 3) return null;
-  const l1 = jointAxisLine(model.joints[n - 3]!, jointFrames[n - 3]!);
-  const l2 = jointAxisLine(model.joints[n - 2]!, jointFrames[n - 2]!);
+  // Wrist axes: n−3, n−2 for 6+ joints (spherical wrist centre); for a 5-joint
+  // roll–pitch wrist the last two axes.
+  const i0 = n === 5 ? 3 : n - 3;
+  const l1 = jointAxisLine(model.joints[i0]!, jointFrames[i0]!);
+  const l2 = jointAxisLine(model.joints[i0 + 1]!, jointFrames[i0 + 1]!);
   const w = vSub(l1.o, l2.o);
   const b = vDot(l1.a, l2.a);
   const denom = 1 - b * b;

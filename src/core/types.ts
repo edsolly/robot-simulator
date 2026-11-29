@@ -161,6 +161,12 @@ export interface RobotModel {
  * fingertips when closed, so IK targets are grasp points.
  *
  * `opening` is normalised: 0 = closed (tip gap = minGap), 1 = open (maxGap).
+ *
+ * Gaps (gripperGap, minGap, maxGap) are measured between the INNER contact
+ * (pad) surfaces of the two fingertips, not between finger centrelines: a part
+ * is touched exactly when the gap equals its width across the jaws. At the
+ * tips the centrelines are one finger thickness further apart (t·cos β for
+ * fingers tilted by β).
  */
 export interface GripperSpec {
   kind: 'claw';
@@ -171,7 +177,7 @@ export interface GripperSpec {
   fingerLength: number;
   fingerWidth: number;
   fingerThickness: number;
-  /** Fingertip gap when closed / fully open (m). */
+  /** Gap between the inner pad surfaces of the fingertips when closed / fully open (m). */
   minGap: number;
   maxGap: number;
   /** Time for a full close↔open stroke (s). */
@@ -199,9 +205,12 @@ export interface FKResult {
 export type SingularityKind = 'none' | 'wrist' | 'elbow' | 'shoulder' | 'boundary' | 'unknown';
 
 export interface JacobianAnalysis {
-  /** Singular values of the 6×n geometric Jacobian, descending. */
+  /**
+   * Singular values of the 6×n geometric Jacobian, descending. For 5-joint
+   * arms: of the 5×5 position + approach-axis task Jacobian (see docs/KINEMATICS.md §9.2).
+   */
   singularValues: number[];
-  /** Yoshikawa manipulability √det(J·Jᵀ). */
+  /** Yoshikawa manipulability √det(J·Jᵀ) (product of the singular values above). */
   manipulability: number;
   /** σ_max / σ_min (Infinity at an exact singularity). */
   conditionNumber: number;
@@ -352,6 +361,12 @@ export interface GraspInterval {
   endIndex: number;
   /** TCP → object transform captured when the gripper closed. */
   offset: Mat4;
+  /**
+   * World poses of the object for samples startIndex..endIndex, 7 numbers per
+   * sample [x, y, z, qx, qy, qz, qw]. Filled by planProgram; used by
+   * obstaclesAtSample (which falls back to TCP position + offset when absent).
+   */
+  poses?: Float64Array;
 }
 
 export interface TrajectorySegment {

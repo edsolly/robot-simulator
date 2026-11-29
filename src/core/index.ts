@@ -126,50 +126,17 @@ export {
 } from './fileio/scene';
 export { trajectoryToCSV } from './fileio/csv';
 
-// --- gripper & 5-axis support (placeholders; see docs/ARCHITECTURE.md §5) -----
-// Typed placeholders so the app layers compile while the implementations are
-// written. Replace each with a re-export from its implementation module.
-import type {
-  GripperSpec as PendingGripperSpec,
-  IKTargetMode as PendingIKTargetMode,
-  LinkShape as PendingLinkShape,
-  Mat4 as PendingMat4,
-  Obstacle as PendingObstacle,
-  RobotModel as PendingRobotModel,
-  Trajectory as PendingTrajectory,
-} from './types';
-
-const pending = (name: string): never => {
-  throw new Error(`core: ${name} is not implemented yet`);
-};
-
-/** 'pose' for ≥6 joints, 'position-axis' for 5, 'position' for fewer. */
-export const defaultIKTargetMode = (model: PendingRobotModel): PendingIKTargetMode =>
-  model.joints.length >= 6 ? 'pose' : model.joints.length === 5 ? 'position-axis' : 'position';
-/** Finger base frames [left (+X), right (−X)] in flange coordinates; each finger extends along its local +Z. */
-export const gripperFingerFrames = (
-  _spec: PendingGripperSpec,
-  _opening: number,
-): [PendingMat4, PendingMat4] => pending('gripperFingerFrames');
-/** Palm and finger collision/visual primitives at an opening, posed in flange coordinates. */
-export const gripperShapes = (_spec: PendingGripperSpec, _opening: number): PendingLinkShape[] =>
-  pending('gripperShapes');
-/** Fingertip gap (m) at a normalised opening. */
-export const gripperGap = (spec: PendingGripperSpec, opening: number): number =>
-  spec.minGap + (spec.maxGap - spec.minGap) * Math.max(0, Math.min(1, opening));
-/**
- * The grabbable obstacle lying between the open fingers at this TCP pose (and
- * narrow enough to fit), with the TCP → object offset and the opening at which
- * the fingers touch it; null when there is none.
- */
-export const findGraspTarget = (
-  _model: PendingRobotModel,
-  _tcp: PendingMat4,
-  _obstacles: PendingObstacle[],
-): { obstacleId: string; offset: PendingMat4; contactOpening: number } | null => null;
-/** Obstacles with carried objects moved to where trajectory sample `index` puts them. */
-export const obstaclesAtSample = (
-  _traj: PendingTrajectory,
-  obstacles: PendingObstacle[],
-  _index: number,
-): PendingObstacle[] => obstacles;
+// --- gripper & 5-axis support -------------------------------------------------
+export {
+  defaultIKTargetMode,
+  gripperGap,
+  gripperFingerFrames,
+  gripperFingerAngle,
+  gripperShapes,
+  gripperTipDistance,
+  gripperToolTransform,
+  findGraspTarget,
+  shapeExtentAlong,
+} from './robot/gripper';
+export type { GraspTarget } from './robot/gripper';
+export { obstaclesAtSample } from './trajectory/carry';

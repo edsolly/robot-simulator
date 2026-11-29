@@ -6,13 +6,14 @@ import type {
   FKResult,
   JacobianAnalysis,
   JointVector,
+  Mat4,
   Matrix,
   RobotModel,
   SingularityKind,
   Vec3,
 } from '../types';
 import { matCreate, svd, symmetricEigen } from '../math/linalg';
-import { mat4Translation } from '../math/mat4';
+import { mat4Column, mat4Translation } from '../math/mat4';
 import { vCross, vDot, vNorm, vScale, vSub } from '../math/vec3';
 import { forwardKinematics } from './fk';
 import { jacobianFromFK } from './jacobian';
@@ -34,15 +35,21 @@ export interface SingularityMeasures {
   shoulder: number | null;
 }
 
-/** Geometric singularity measures for 6R-like arms (null when not applicable). */
+/** Geometric singularity measures for 6R-like and 5R arms (null when not applicable). */
 export const singularityMeasures = (model: RobotModel, fk: FKResult): SingularityMeasures => {
   const n = model.joints.length;
   const out: SingularityMeasures = { wrist: null, elbow: null, stretched: false, shoulder: null };
-  if (n < 6) return out;
+  if (n < 5) return out;
   const lines = model.joints.map((j, i) => jointAxisLine(j, fk.jointFrames[i]!));
   const revolute = (i: number) => model.joints[i]!.type === 'revolute';
 
-  if (revolute(n - 3) && revolute(n - 2) && revolute(n - 1)) {
+  if (n === 5) {
+    // Roll–pitch wrist: singular when the approach axis (TCP z) is parallel to
+    // the roll axis (joint 4), so joint 4 no longer moves it.
+    if (revolute(3) && revolute(4)) {
+      out.wrist = vNorm(vCross(lines[3]!.a, mat4Column(fk.tcp, 2)));
+    }
+  } else if (revolute(n - 3) && revolute(n - 2) && revolute(n - 1)) {
     const [a, b, c] = [lines[n - 3]!.a, lines[n - 2]!.a, lines[n - 1]!.a];
     out.wrist = Math.abs(vDot(a, vCross(b, c)));
   }
@@ -77,6 +84,24 @@ export const singularityMeasures = (model: RobotModel, fk: FKResult): Singularit
   return out;
 };
 
+/**
+ * Position + approach-axis task Jacobian of a 6×n geometric Jacobian:
+ * [Jv ; scale·x̂ᵀJω ; scale·ŷᵀJω] with x̂, ŷ the TCP x and y axes.
+ */
+export const taskJacobian5 = (J: Matrix, tcp: Mat4, scale: number): Matrix => {
+  const n = J.cols;
+  const x = mat4Column(tcp, 0);
+  const y = mat4Column(tcp, 1);
+  const Jc = matCreate(5, n);
+  Jc.data.set(J.data.subarray(0, 3 * n));
+  for (let c = 0; c < n; c++) {
+    const w: Vec3 = [J.data[3 * n + c]!, J.data[4 * n + c]!, J.data[5 * n + c]!];
+    Jc.data[3 * n + c] = scale * vDot(x, w);
+    Jc.data[4 * n + c] = scale * vDot(y, w);
+  }
+  return Jc;
+};
+
 export const analyzeJacobianFromFK = (
   model: RobotModel,
   fk: FKResult,
@@ -84,7 +109,11 @@ export const analyzeJacobianFromFK = (
 ): JacobianAnalysis => {
   const J = Jw ?? jacobianFromFK(model, fk);
   const n = J.cols;
-  const { S } = svd(J);
+  // For 5 joints the arm controls position + approach axis, so singular values
+  // come from that 5×5 task Jacobian (angular rows projected on the TCP x and y
+  // axes): it loses rank at the 5-axis wrist and elbow singularities, which the
+  // 6×5 geometric Jacobian does not.
+  const { S } = svd(n === 5 ? taskJacobian5(J, fk.tcp, 1) : J);
   const singularValues = S;
   const manipulability = S.reduce((p, s) => p * s, 1);
   const smax = S[0] ?? 0;
@@ -118,7 +147,14 @@ export const analyzeJacobianFromFK = (
   for (let i = 0; i < 6 * n; i++) Js.data[i] = J.data[i]! * (i >= 3 * n ? L : 1);
   const Ss = svd(Js).S;
   const invCond = (Ss[0] ?? 0) > 0 ? (Ss[Ss.length - 1] ?? 0) / Ss[0]! : 0;
-  const generic = n < 6 ? 0 : ramp(invCond, 0.01);
+  let generic = 0;
+  if (n >= 6) generic = ramp(invCond, 0.01);
+  else if (n === 5) {
+    // 5 joints: inverse condition of the position + approach-axis constraint
+    // Jacobian (angular rows projected on TCP x and y, scaled by the reach).
+    const Sc = svd(taskJacobian5(J, fk.tcp, L)).S;
+    generic = ramp((Sc[0] ?? 0) > 0 ? (Sc[Sc.length - 1] ?? 0) / Sc[0]! : 0, 0.01);
+  }
 
   const m = singularityMeasures(model, fk);
   const candidates: { kind: SingularityKind; severity: number }[] = [];

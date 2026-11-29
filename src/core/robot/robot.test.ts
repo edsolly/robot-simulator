@@ -148,7 +148,9 @@ describe('compileDH', () => {
       const n = r.joints.length;
       expect(r.linkShapes.length).toBe(n + 1);
       expect(r.collisionShapes.length).toBe(n + 1);
-      expect(r.linkShapes.flat().some((s) => s.role === 'flange')).toBe(true);
+      // The flange disc and tool stub are omitted when a gripper occupies the flange.
+      expect(r.linkShapes.flat().some((s) => s.role === 'flange')).toBe(!r.gripper);
+      if (r.gripper) expect(r.linkShapes.flat().some((s) => s.role === 'tool')).toBe(false);
       expect(r.linkShapes[0]!.every((s) => s.role === 'base')).toBe(true);
       for (let i = 0; i < n; i++) expect(r.allowedCollisionPairs).toContainEqual([i, i + 1]);
       for (const list of r.collisionShapes) expect(list.length).toBeGreaterThan(0);
@@ -164,11 +166,17 @@ describe('compileDH', () => {
 });
 
 describe('built-in library', () => {
-  it('contains exactly the three original arms with unique ids and joint names', () => {
-    expect(BUILTIN_ROBOTS.map((r) => r.id)).toEqual(['kestrel-c6', 'corvid-p6', 'heron-h6']);
+  it('contains exactly the four original arms with unique ids and joint names', () => {
+    expect(BUILTIN_ROBOTS.map((r) => r.id)).toEqual([
+      'kestrel-c6',
+      'corvid-p6',
+      'heron-h6',
+      'finch-f5',
+    ]);
     for (const r of BUILTIN_ROBOTS) {
-      expect(r.joints.length).toBe(6);
-      expect(new Set(r.joints.map((j) => j.name)).size).toBe(6);
+      const n = r.id === 'finch-f5' ? 5 : 6;
+      expect(r.joints.length).toBe(n);
+      expect(new Set(r.joints.map((j) => j.name)).size).toBe(n);
       expect(r.description).toBeTruthy();
       expect(r.meta.payloadKg).toBeGreaterThan(0);
       expect(r.source.kind).toBe('dh');
@@ -204,7 +212,7 @@ describe('built-in library', () => {
       const fk = forwardKinematics(r, r.home);
       expect(checkCollisions(r, fk, []).colliding).toBe(false);
       expect(fk.tcp[10]!).toBeCloseTo(-1, 6); // tool z axis points down
-      expect(fk.tcp[14]!).toBeGreaterThan(0.2);
+      expect(fk.tcp[14]!).toBeGreaterThan(r.gripper ? 0.05 : 0.2);
     }
   });
 
