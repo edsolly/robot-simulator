@@ -2,6 +2,8 @@ import { Matrix4 } from 'three';
 import {
   gripperFingerFrames,
   gripperGap,
+  gripperLinkFrames,
+  gripperLinkLength,
   gripperShapes,
   type GripperSpec,
   type LinkShape,
@@ -30,5 +32,20 @@ export function safeGripperShapes(spec: GripperSpec, opening: number): LinkShape
     return gripperShapes(spec, opening);
   } catch {
     return [];
+  }
+}
+
+/** Parallel-linkage bar frames (origin at the palm pivot, bar along +Z) and bar length, or none. */
+export function linkFrames(
+  spec: GripperSpec,
+  opening: number,
+): { frames: Matrix4[]; length: number } {
+  try {
+    return {
+      frames: gripperLinkFrames(spec, opening).map((m) => new Matrix4().fromArray(m)),
+      length: gripperLinkLength(spec),
+    };
+  } catch {
+    return { frames: [], length: 0 };
   }
 }
