@@ -872,7 +872,6 @@ kbd {
   font-size: var(--fs-xs);
   font-weight: 600;
   white-space: nowrap;
-  text-transform: capitalize;
   color: var(--text-2);
   background: var(--surface-2);
 }
@@ -1254,7 +1253,7 @@ details summary {
 /* -------------------------------------------------------- program panel -- */
 .add-moves {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
   gap: 4px;
 }
 .move-list {
@@ -2038,4 +2037,70 @@ details summary {
   .topbar-right > .btn:nth-of-type(1) {
     display: none;
   }
+}
+
+/* --------------------------------------------------------------- gripper -- */
+.move-type-gripper {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.gripper-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border);
+}
+.gripper-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.gripper-meter {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.gripper-bar {
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.gripper-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.gripper-gap {
+  flex: none;
+  min-width: 52px;
+  text-align: right;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.add-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.obstacle-kind {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--warn);
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--warn-soft);
+}
+.obstacle.is-held {
+  border-color: rgba(90, 169, 255, 0.45);
+}
+.plot-strip .plot-canvas {
+  cursor: pointer;
 }

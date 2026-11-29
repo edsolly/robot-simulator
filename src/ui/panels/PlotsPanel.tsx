@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Joint, Trajectory } from '@core';
 import { useSimStore } from '@state';
 import { Empty } from '../components/controls';
@@ -297,6 +297,148 @@ function Plot({ traj, series, title, unit, scales, hidden, boundaries }: PlotPro
   );
 }
 
+/** Gripper opening (0 closed … 1 open) over time, with carried-part intervals shaded. */
+function GripperStrip({ traj, boundaries }: { traj: Trajectory; boundaries: number[] }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const height = 34;
+  const top = 3;
+  const plotH = height - top - 3;
+  const plotW = Math.max(1, width - MARGIN.left - MARGIN.right);
+  const duration = traj.duration || 1;
+  const names = useSimStore((s) => s.obstacles);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const w = Math.floor(entries[0]?.contentRect.width ?? 0);
+      setWidth((prev) => (prev === w ? prev : w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || width <= 0) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const x = (t: number) => MARGIN.left + (t / duration) * plotW;
+    const y = (v: number) => top + (1 - v) * plotH;
+    const accent = cssVar('--accent', '#5aa9ff');
+    const text = cssVar('--text-3', '#6f7a8a');
+    const axis = cssVar('--plot-axis', 'rgba(148,163,184,0.35)');
+
+    // Carried-part intervals.
+    ctx.fillStyle = 'rgba(90, 169, 255, 0.14)';
+    for (const g of traj.grasps) {
+      const x0 = x(traj.t[g.startIndex] ?? 0);
+      const x1 = x(traj.t[g.endIndex] ?? duration);
+      ctx.fillRect(x0, top, Math.max(1, x1 - x0), plotH);
+    }
+    ctx.setLineDash([2, 3]);
+    ctx.strokeStyle = axis;
+    for (const b of boundaries) {
+      const bx = Math.round(x(b)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(bx, top);
+      ctx.lineTo(bx, top + plotH);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    const n = traj.gripper.length;
+    const stride = Math.max(1, Math.floor(n / (plotW * 2)));
+    ctx.beginPath();
+    ctx.moveTo(x(0), y(0));
+    for (let k = 0; k < n; k += stride) ctx.lineTo(x(traj.t[k] ?? 0), y(traj.gripper[k] ?? 1));
+    if (n > 0) ctx.lineTo(x(traj.t[n - 1] ?? duration), y(traj.gripper[n - 1] ?? 1));
+    ctx.lineTo(x(duration), y(0));
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(90, 169, 255, 0.22)';
+    ctx.fill();
+    ctx.beginPath();
+    for (let k = 0; k < n; k += stride) {
+      const px = x(traj.t[k] ?? 0);
+      const py = y(traj.gripper[k] ?? 1);
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = text;
+    ctx.font = `10px ${cssVar('--font-mono', 'monospace')}`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('open', MARGIN.left - 5, y(1) + 4);
+    ctx.fillText('shut', MARGIN.left - 5, y(0) - 4);
+  }, [traj, boundaries, width, duration, plotW, plotH]);
+
+  useEffect(() => {
+    const move = (t: number) => {
+      const el = headRef.current;
+      if (el)
+        el.style.transform = `translateX(${MARGIN.left + (Math.min(t, duration) / duration) * plotW}px)`;
+    };
+    move(useSimStore.getState().playback.time);
+    let last = -1;
+    return useSimStore.subscribe((s) => {
+      if (s.playback.time !== last) {
+        last = s.playback.time;
+        move(last);
+      }
+    });
+  }, [duration, plotW]);
+
+  const seekAt = (clientX: number) => {
+    const rect = wrapRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const t = ((clientX - rect.left - MARGIN.left) / plotW) * duration;
+    useSimStore.getState().seek(Math.max(0, Math.min(duration, t)));
+  };
+
+  const carried = traj.grasps
+    .map((g) => names.find((o) => o.id === g.obstacleId)?.name ?? g.obstacleId)
+    .filter((v, i, a) => a.indexOf(v) === i);
+
+  return (
+    <figure className="plot plot-strip">
+      <figcaption className="plot-title">
+        Gripper <span className="muted">[opening]</span>
+        {carried.length > 0 && <span className="muted"> · carries {carried.join(', ')}</span>}
+      </figcaption>
+      <div
+        ref={wrapRef}
+        className="plot-canvas"
+        style={{ height }}
+        aria-label="Gripper opening over time — click to seek"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          seekAt(e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (e.buttons & 1) seekAt(e.clientX);
+        }}
+      >
+        <canvas ref={canvasRef} />
+        <div ref={headRef} className="plot-playhead" style={{ top, height: plotH }} />
+      </div>
+    </figure>
+  );
+}
+
 function scalesFor(joints: Joint[]): number[] {
   return joints.map((j) => (j.type === 'prismatic' ? M2MM : RAD2DEG));
 }
@@ -306,6 +448,7 @@ const EMPTY_BOUNDS: number[] = [];
 export function PlotsPanel() {
   const traj = useSimStore((s) => s.plan?.trajectory ?? null);
   const joints = useSimStore((s) => s.robot.joints);
+  const hasGripper = useSimStore((s) => !!s.robot.gripper);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
   // Memoised so the plots' draw effects only rerun when their inputs change.
   const scales = useMemo(() => scalesFor(joints), [joints]);
@@ -349,16 +492,18 @@ export function PlotsPanel() {
             ))}
           </div>
           {SERIES.map((s) => (
-            <Plot
-              key={s.key}
-              traj={traj}
-              series={s.key}
-              title={s.title}
-              unit={allPrismatic ? s.linUnit : anyPrismatic ? `${s.unit} | ${s.linUnit}` : s.unit}
-              scales={scales}
-              hidden={hidden}
-              boundaries={bounds}
-            />
+            <Fragment key={s.key}>
+              <Plot
+                traj={traj}
+                series={s.key}
+                title={s.title}
+                unit={allPrismatic ? s.linUnit : anyPrismatic ? `${s.unit} | ${s.linUnit}` : s.unit}
+                scales={scales}
+                hidden={hidden}
+                boundaries={bounds}
+              />
+              {s.key === 'q' && hasGripper && <GripperStrip traj={traj} boundaries={bounds} />}
+            </Fragment>
           ))}
           <p className="muted small">
             Click or drag a plot to seek. Double-click a legend entry to solo it.

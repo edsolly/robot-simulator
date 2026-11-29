@@ -73,7 +73,7 @@ export function loadProgramText(text: string): void {
     );
   }
   for (const move of program.moves) {
-    if (move.type === 'wait') continue;
+    if (move.type === 'wait' || move.type === 'gripper') continue;
     const points = move.type === 'circular' ? [move.via, move.target] : [move.target];
     if (points.some((p) => p.q.length !== dof)) {
       throw new Error(`Move "${move.label ?? move.id}" does not match the robot's ${dof} axes.`);

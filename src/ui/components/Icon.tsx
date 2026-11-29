@@ -55,6 +55,8 @@ const PATHS = {
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
   keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
   bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  claw: 'M12 2v5M7 7h10M8 7l-3 6 3 4v4M16 7l3 6-3 4v4',
+  part: 'M5 9l7-4 7 4v7l-7 4-7-4zM5 9l7 4 7-4M12 13v7',
 } as const;
 
 export type IconName = keyof typeof PATHS;

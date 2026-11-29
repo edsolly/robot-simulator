@@ -5,7 +5,16 @@ import { useSimStore } from '@state';
 import type { ObstacleKind } from '@state';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
-import { Badge, Button, Empty, IconButton, NumberField, TextField } from '../components/controls';
+import {
+  Badge,
+  Button,
+  Empty,
+  IconButton,
+  NumberField,
+  TextField,
+  Toggle,
+} from '../components/controls';
+import { heldPartId } from '../gripper';
 import { Panel } from '../components/Panel';
 import { DEG2RAD, M2MM, MM2M, RAD2DEG } from '../format';
 
@@ -17,6 +26,8 @@ const KIND_ICON: Record<ObstacleKind, IconName> = {
 };
 
 const KINDS: ObstacleKind[] = ['box', 'sphere', 'cylinder', 'capsule'];
+const PART_KINDS: ObstacleKind[] = ['box', 'sphere', 'cylinder'];
+const cap = (k: string) => k[0]!.toUpperCase() + k.slice(1);
 
 function Vec3Fields({
   label,
@@ -25,6 +36,7 @@ function Vec3Fields({
   digits,
   step,
   min,
+  disabled,
   onCommit,
 }: {
   label: string;
@@ -33,6 +45,7 @@ function Vec3Fields({
   digits: number;
   step: number;
   min?: number;
+  disabled?: boolean;
   onCommit: (v: Vec3) => void;
 }) {
   const axes = ['X', 'Y', 'Z'] as const;
@@ -49,6 +62,7 @@ function Vec3Fields({
           digits={digits}
           step={step}
           min={min}
+          disabled={disabled}
           onCommit={(v) => {
             const next: Vec3 = [...value];
             next[i] = v;
@@ -130,8 +144,18 @@ function ShapeFields({ shape, onChange }: { shape: Shape; onChange: (s: Shape) =
 
 function ObstacleEditor({ obstacle }: { obstacle: Obstacle }) {
   const update = useSimStore((s) => s.updateObstacle);
-  const p = obstacle.pose.position;
-  const rpy = rpyFromMat4(mat4FromQuat(obstacle.pose.quaternion));
+  // Displayed pose follows the live layout (carried parts move with the gripper).
+  const livePose = useSimStore(
+    (s) => s.liveObstacles.find((o) => o.id === obstacle.id)?.pose ?? obstacle.pose,
+  );
+  const held = useSimStore((s) => heldPartId(s) === obstacle.id);
+  const inPlayback = useSimStore((s) => s.playback.status !== 'stopped');
+  const poseLocked = !!obstacle.grabbable && (held || inPlayback);
+  const lockTip = held
+    ? 'Held by the gripper; open the claw to edit its pose'
+    : 'Stop playback to edit the pose of a part';
+  const p = livePose.position;
+  const rpy = rpyFromMat4(mat4FromQuat(livePose.quaternion));
   return (
     <div className="obstacle-editor" onClick={(e) => e.stopPropagation()}>
       <div className="vec3">
@@ -143,11 +167,25 @@ function ObstacleEditor({ obstacle }: { obstacle: Obstacle }) {
           onCommit={(name) => update(obstacle.id, { name: name.trim() || obstacle.name })}
         />
       </div>
+      <Toggle
+        label="Part (grabbable)"
+        hint={obstacle.grabbable ? 'Can be picked up by the gripper' : 'Fixed fixture'}
+        checked={!!obstacle.grabbable}
+        disabled={held}
+        tip={held ? 'Release the part before changing this' : undefined}
+        onChange={(grabbable) => update(obstacle.id, { grabbable })}
+      />
+      {poseLocked && (
+        <p className="muted small" role="note">
+          {lockTip}
+        </p>
+      )}
       <Vec3Fields
         label="Position"
         unit="mm"
         digits={0}
         step={10}
+        disabled={poseLocked}
         value={[p[0] * M2MM, p[1] * M2MM, p[2] * M2MM]}
         onCommit={(v) =>
           update(obstacle.id, {
@@ -160,6 +198,7 @@ function ObstacleEditor({ obstacle }: { obstacle: Obstacle }) {
         unit="°"
         digits={1}
         step={5}
+        disabled={poseLocked}
         value={[rpy[0] * RAD2DEG, rpy[1] * RAD2DEG, rpy[2] * RAD2DEG]}
         onCommit={(v) =>
           update(obstacle.id, {
@@ -185,10 +224,17 @@ const ObstacleRow = memo(function ObstacleRow({
   selected: boolean;
 }) {
   const colliding = useSimStore((s) => s.collision.obstacles[obstacle.id] === true);
+  const held = useSimStore((s) => heldPartId(s) === obstacle.id);
   const select = useSimStore((s) => s.selectObstacle);
   const remove = useSimStore((s) => s.removeObstacle);
+  const cls = [
+    'obstacle',
+    selected && 'is-selected',
+    colliding && 'is-colliding',
+    held && 'is-held',
+  ];
   return (
-    <li className={`obstacle ${selected ? 'is-selected' : ''} ${colliding ? 'is-colliding' : ''}`}>
+    <li className={cls.filter(Boolean).join(' ')}>
       <div className="obstacle-row">
         <button
           type="button"
@@ -198,6 +244,16 @@ const ObstacleRow = memo(function ObstacleRow({
         >
           <Icon name={KIND_ICON[obstacle.shape.kind]} size={14} />
           <span className="obstacle-name">{obstacle.name}</span>
+          {obstacle.grabbable && (
+            <span className="obstacle-kind" data-tip="Grabbable part">
+              part
+            </span>
+          )}
+          {held && (
+            <Badge tone="accent" icon="claw" tip="Carried by the gripper">
+              held
+            </Badge>
+          )}
           {colliding ? (
             <Badge tone="danger" icon="alert">
               contact
@@ -234,6 +290,7 @@ export function ObstaclesPanel() {
   const obstacles = useSimStore((s) => s.obstacles);
   const selectedId = useSimStore((s) => s.selectedObstacleId);
   const add = useSimStore((s) => s.addObstacle);
+  const hasGripper = useSimStore((s) => !!s.robot.gripper);
   return (
     <Panel
       id="obstacles"
@@ -242,17 +299,46 @@ export function ObstaclesPanel() {
       defaultOpen={false}
       badge={<ObstacleBadge />}
     >
-      <div className="add-moves" role="group" aria-label="Add obstacle">
-        {KINDS.map((k) => (
-          <Button key={k} size="sm" icon={KIND_ICON[k]} onClick={() => add(k)} tip={`Add a ${k}`}>
-            {k[0]!.toUpperCase() + k.slice(1)}
-          </Button>
-        ))}
+      <div className="add-group">
+        <span className="group-title">Fixtures</span>
+        <div className="add-moves" role="group" aria-label="Add fixture">
+          {KINDS.map((k) => (
+            <Button
+              key={k}
+              size="sm"
+              icon={KIND_ICON[k]}
+              onClick={() => add(k)}
+              tip={`Add a fixed ${k} (collision only)`}
+            >
+              {cap(k)}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className="add-group">
+        <span className="group-title">Parts</span>
+        <div className="add-moves" role="group" aria-label="Add grabbable part">
+          {PART_KINDS.map((k) => (
+            <Button
+              key={k}
+              size="sm"
+              icon={KIND_ICON[k]}
+              onClick={() => add(k, { grabbable: true })}
+              tip={
+                hasGripper
+                  ? `Add a small ${k} the gripper can pick up`
+                  : `Add a grabbable ${k} (picking it up needs a robot with a gripper)`
+              }
+            >
+              {cap(k)}
+            </Button>
+          ))}
+        </div>
       </div>
       {obstacles.length === 0 ? (
         <Empty>
-          No obstacles. Add primitives to test collision checking; drag them with the gizmo when
-          selected.
+          No obstacles. Add fixtures to test collision checking, or parts for the gripper to pick
+          up; drag them with the gizmo when selected.
         </Empty>
       ) : (
         <ul className="obstacle-list">

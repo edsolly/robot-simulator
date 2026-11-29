@@ -1,12 +1,20 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { JointProfile, Move, MoveType, PlanIssue } from '@core';
+import type { GripperCommand, JointProfile, Move, MoveType, PlanIssue } from '@core';
 import { useSimStore } from '@state';
 import type { SimState } from '@state';
 import { commands } from '../actions';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
-import { Badge, Button, IconButton, NumberField, Select, TextField } from '../components/controls';
+import {
+  Badge,
+  Button,
+  IconButton,
+  NumberField,
+  Segmented,
+  Select,
+  TextField,
+} from '../components/controls';
 import { Group, Panel } from '../components/Panel';
 import { fmt, M2MM, MM2M } from '../format';
 
@@ -15,6 +23,7 @@ const MOVE_ICON: Record<MoveType, IconName> = {
   linear: 'moveLinear',
   circular: 'moveCircular',
   wait: 'clock',
+  gripper: 'claw',
 };
 
 const MOVE_NAME: Record<MoveType, string> = {
@@ -22,6 +31,7 @@ const MOVE_NAME: Record<MoveType, string> = {
   linear: 'LIN',
   circular: 'CIRC',
   wait: 'WAIT',
+  gripper: 'GRIP',
 };
 
 function moveSummary(m: Move): string {
@@ -33,6 +43,8 @@ function moveSummary(m: Move): string {
       return `${fmt(m.speed * M2MM, 0)} mm/s`;
     case 'wait':
       return `${fmt(m.duration, 2)} s`;
+    case 'gripper':
+      return `${m.action === 'open' ? 'Open' : 'Close'} · ${fmt(m.duration, 1)} s`;
   }
 }
 
@@ -142,9 +154,36 @@ function MoveEditor({ move, index, count }: { move: Move; index: number; count: 
             />
           </>
         )}
+        {move.type === 'gripper' && (
+          <>
+            <label className="field-label">Action</label>
+            <Segmented<GripperCommand>
+              label="Gripper action"
+              size="sm"
+              value={move.action}
+              onChange={(action) => updateMove(move.id, { action })}
+              options={[
+                { value: 'open', label: 'Open', tip: 'Release any held part' },
+                { value: 'close', label: 'Close', tip: 'Grasp a part between the fingers' },
+              ]}
+            />
+            <label className="field-label">Duration</label>
+            <NumberField
+              label="Gripper move duration (seconds)"
+              tip="Extended automatically if shorter than the gripper stroke time"
+              value={move.duration}
+              unit="s"
+              min={0}
+              max={60}
+              step={0.1}
+              digits={2}
+              onCommit={(v) => updateMove(move.id, { duration: v })}
+            />
+          </>
+        )}
       </div>
       <div className="row wrap">
-        {move.type !== 'wait' && (
+        {move.type !== 'wait' && move.type !== 'gripper' && (
           <>
             <Button
               size="sm"
@@ -512,12 +551,21 @@ function ProgramHeader() {
   const clear = useSimStore((s) => s.clearProgram);
   const setQ = useSimStore((s) => s.setQ);
   const playing = useSimStore((s) => s.playback.status === 'playing');
+  const hasGripper = useSimStore((s) => !!s.robot.gripper);
 
-  const addButtons: { type: MoveType; label: string; tip: string }[] = [
+  const addButtons: { type: MoveType; label: string; tip: string; disabled?: boolean }[] = [
     { type: 'joint', label: 'PTP', tip: 'Joint-space move to the current pose' },
     { type: 'linear', label: 'LIN', tip: 'Straight-line TCP move to the current pose' },
     { type: 'circular', label: 'CIRC', tip: 'Circular arc; touch up the via point afterwards' },
     { type: 'wait', label: 'Wait', tip: 'Pause for a fixed time' },
+    {
+      type: 'gripper',
+      label: 'Grip',
+      tip: hasGripper
+        ? 'Gripper move: closes if the claw is open at this point in the program, otherwise opens'
+        : 'This robot has no gripper',
+      disabled: !hasGripper,
+    },
   ];
 
   return (
@@ -536,7 +584,7 @@ function ProgramHeader() {
             key={b.type}
             size="sm"
             icon={MOVE_ICON[b.type]}
-            disabled={playing}
+            disabled={playing || b.disabled}
             onClick={() => add(b.type)}
             tip={b.tip}
           >

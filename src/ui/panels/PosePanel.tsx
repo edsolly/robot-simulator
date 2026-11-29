@@ -1,6 +1,13 @@
 import { useMemo, useState } from 'react';
-import { mat4FromRPY, mat4Translation, quatFromMat4, rpyFromMat4, supportsAnalyticIK } from '@core';
-import type { IKBranch, Mat4 } from '@core';
+import {
+  defaultIKTargetMode,
+  mat4FromRPY,
+  mat4Translation,
+  quatFromMat4,
+  rpyFromMat4,
+  supportsAnalyticIK,
+} from '@core';
+import type { IKBranch, IKTargetMode, Mat4 } from '@core';
 import { useSimStore } from '@state';
 import type { IKMode } from '@state';
 import { copyText } from '../actions';
@@ -79,6 +86,8 @@ function currentTarget(): Target {
 function TargetEntry() {
   const [target, setTarget] = useState<Target>(currentTarget);
   const setTcpTarget = useSimStore((s) => s.setTcpTarget);
+  const robot = useSimStore((s) => s.robot);
+  const modeNote = useMemo(() => TARGET_MODE[defaultIKTargetMode(robot)].note, [robot]);
 
   const fields: [TargetField, string, string][] = [
     ['x', 'X', 'mm'],
@@ -136,12 +145,34 @@ function TargetEntry() {
           </label>
         ))}
       </div>
+      {modeNote && (
+        <p className="muted small" role="note">
+          {modeNote}
+        </p>
+      )}
       <Button variant="primary" icon="goTo" className="full" onClick={moveTo}>
         Move to target
       </Button>
     </Group>
   );
 }
+
+const TARGET_MODE: Record<IKTargetMode, { label: string; tip: string; note?: string }> = {
+  pose: {
+    label: 'Full pose',
+    tip: 'Position and full orientation (6 constraints)',
+  },
+  'position-axis': {
+    label: 'Position + approach axis',
+    tip: 'Position plus the tool Z (approach) direction; the twist about it follows from the arm (5 constraints)',
+    note: 'This arm has 5 joints: only the tool Z (approach) axis of the roll/pitch/yaw entry is matched; the twist about it follows from the arm.',
+  },
+  position: {
+    label: 'Position only',
+    tip: 'Only the TCP position is matched',
+    note: 'This arm has fewer than 5 joints: orientation entries are ignored.',
+  },
+};
 
 const branchLabel = (b: IKBranch) =>
   `${b.shoulder === 'left' ? 'Left' : 'Right'} · elbow ${b.elbow} · ${b.wrist === 'flip' ? 'flip' : 'no flip'}`;
@@ -155,9 +186,21 @@ function IkControls() {
   const selectBranch = useSimStore((s) => s.selectBranch);
   const setTcpTarget = useSimStore((s) => s.setTcpTarget);
   const analytic = useMemo(() => supportsAnalyticIK(robot), [robot]);
+  const targetMode = useMemo(() => defaultIKTargetMode(robot), [robot]);
 
   return (
     <Group title="Inverse kinematics">
+      <div className="kv-grid">
+        <span data-tip="Which part of a target pose IK must match for this robot">Target</span>
+        <span>
+          <Badge
+            tone={targetMode === 'pose' ? 'neutral' : 'accent'}
+            tip={TARGET_MODE[targetMode].tip}
+          >
+            {TARGET_MODE[targetMode].label}
+          </Badge>
+        </span>
+      </div>
       <Segmented<IKMode>
         label="IK solver"
         value={mode}
@@ -178,8 +221,8 @@ function IkControls() {
             label: 'Analytic',
             disabled: !analytic,
             tip: analytic
-              ? 'Closed-form solution for spherical-wrist arms (up to 8 branches)'
-              : 'Requires a 6R arm with a spherical wrist',
+              ? 'Closed-form solution (up to 8 branches)'
+              : 'Requires a spherical-wrist 6R arm or the built-in 5-axis geometry',
           },
         ]}
       />

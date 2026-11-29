@@ -4,7 +4,10 @@ import { useSimStore } from '@state';
 import type { JogFrame } from '@state';
 import { HoldButton } from '../components/HoldButton';
 import { Icon } from '../components/Icon';
-import { Button, NumberField, Segmented } from '../components/controls';
+import { gripperGap } from '@core';
+import type { GripperCommand } from '@core';
+import { Badge, Button, NumberField, Segmented } from '../components/controls';
+import { heldPartName } from '../gripper';
 import { Group, Panel } from '../components/Panel';
 import { fmt, jointUnitOf, limitProximity, MM2M, M2MM, DEG2RAD, RAD2DEG } from '../format';
 
@@ -165,6 +168,77 @@ function JogControls() {
   );
 }
 
+/** Opening bar; the only part that re-renders while the claw animates. */
+function GripperOpening() {
+  const opening = useSimStore((s) => s.gripper.opening);
+  const spec = useSimStore((s) => s.robot.gripper);
+  if (!spec) return null;
+  const gap = gripperGap(spec, opening);
+  return (
+    <div className="gripper-meter" data-tip={`Fingertip gap ${fmt(gap * M2MM, 1)} mm`}>
+      <div
+        className="gripper-bar"
+        role="meter"
+        aria-label="Gripper opening"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(opening * 100)}
+      >
+        <span style={{ width: `${Math.max(0, Math.min(1, opening)) * 100}%` }} />
+      </div>
+      <span className="mono gripper-gap">{fmt(gap * M2MM, 1)} mm</span>
+    </div>
+  );
+}
+
+function GripperControls() {
+  const hasGripper = useSimStore((s) => !!s.robot.gripper);
+  const command = useSimStore((s) => s.gripper.command);
+  const playing = useSimStore((s) => s.playback.status !== 'stopped');
+  const held = useSimStore(heldPartName);
+  const setGripper = useSimStore((s) => s.setGripper);
+  if (!hasGripper) return null;
+  return (
+    <div className="gripper-group">
+      <div className="group-header">
+        <span className="group-title">Gripper</span>
+        {held ? (
+          <Badge tone="accent" icon="part" tip="Part currently carried by the gripper">
+            Holding: {held}
+          </Badge>
+        ) : (
+          <span className="muted small">Empty</span>
+        )}
+      </div>
+      <div className="gripper-row">
+        <Segmented<GripperCommand>
+          label="Gripper command"
+          size="sm"
+          value={command}
+          onChange={setGripper}
+          options={[
+            {
+              value: 'open',
+              label: 'Open',
+              tip: playing ? 'Stop playback to operate the gripper' : 'Open the claw (C)',
+              disabled: playing,
+            },
+            {
+              value: 'close',
+              label: 'Close',
+              tip: playing
+                ? 'Stop playback to operate the gripper'
+                : 'Close the claw (C); grasps a part between the fingers',
+              disabled: playing,
+            },
+          ]}
+        />
+        <GripperOpening />
+      </div>
+    </div>
+  );
+}
+
 export function JointsPanel() {
   const dof = useSimStore((s) => s.robot.joints.length);
   const goHome = useSimStore((s) => s.goHome);
@@ -179,6 +253,7 @@ export function JointsPanel() {
         </Button>
       }
     >
+      <GripperControls />
       <div className="joint-list">
         {Array.from({ length: dof }, (_, i) => (
           <JointRow key={i} index={i} />

@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { useSimStore } from '@state';
 import type { CameraPreset } from '@state';
 import { commands } from './actions';
-import { useUiStore } from './uiStore';
+import { toast, useUiStore } from './uiStore';
 
 export interface ShortcutDoc {
   keys: string[];
@@ -22,6 +22,7 @@ export const SHORTCUTS: ShortcutDoc[] = [
   { keys: ['W'], action: 'Gizmo: translate', group: 'Robot' },
   { keys: ['E'], action: 'Gizmo: rotate', group: 'Robot' },
   { keys: ['Q'], action: 'Gizmo: off', group: 'Robot' },
+  { keys: ['C'], action: 'Open / close gripper (robots with a claw)', group: 'Robot' },
   { keys: ['F'], action: 'Focus camera on TCP', group: 'View' },
   { keys: ['I'], action: 'Isometric view (also Numpad 5 / 0)', group: 'View' },
   { keys: ['Numpad 1'], action: 'Front view', group: 'View' },
@@ -163,6 +164,14 @@ function handleKey(e: KeyboardEvent): boolean {
       return true;
     case 'q':
       s.setView({ gizmo: 'off' });
+      return true;
+    case 'c':
+      if (!s.robot.gripper) return false;
+      if (s.playback.status !== 'stopped') {
+        toast.info('Stop playback to operate the gripper');
+        return true;
+      }
+      s.toggleGripper();
       return true;
     case 'f':
       s.requestCameraPreset('tcp');
