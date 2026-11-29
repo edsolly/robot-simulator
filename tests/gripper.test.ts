@@ -177,6 +177,93 @@ describe('gripper geometry', () => {
 // findGraspTarget
 // ---------------------------------------------------------------------------
 
+describe('parallel-linkage claw', () => {
+  it('finger bodies stay parallel to the approach axis at every opening', () => {
+    const s = spec(finch());
+    for (let k = 0; k <= 10; k++) {
+      for (const f of gripperFingerFrames(s, k / 10)) {
+        // Finger local +Z (third column) is the flange +Z.
+        expect(Math.abs((f[8] ?? NaN) - 0), `opening ${k / 10}`).toBeLessThan(1e-12);
+        expect(Math.abs((f[9] ?? NaN) - 0)).toBeLessThan(1e-12);
+        expect(Math.abs((f[10] ?? NaN) - 1)).toBeLessThan(1e-12);
+      }
+    }
+  });
+
+  it('the inner-pad gap is uniform along the finger', () => {
+    const s = spec(finch());
+    for (let k = 0; k <= 10; k++) {
+      const o = k / 10;
+      const [left, right] = gripperFingerFrames(s, o);
+      for (const frac of [0.25, 0.5, 0.75, 1]) {
+        const pl = position(mul(left, trans(0, 0, frac * s.fingerLength)));
+        const pr = position(mul(right, trans(0, 0, frac * s.fingerLength)));
+        // Untilted fingers: pads sit half a thickness inside the centrelines.
+        expect(pl[0] - pr[0] - s.fingerThickness, `opening ${o} at ${frac}`).toBeCloseTo(
+          gripperGap(s, o),
+          9,
+        );
+      }
+    }
+  });
+
+  it('a 40 × 40 × 50 mm box gripped at its centre contacts at a 40 mm gap without penetration', () => {
+    const model = finch();
+    const s = spec(model);
+    const q0 = [...model.home];
+    const tcp0 = tcpPose(model, q0);
+    const tall = part('tall', { kind: 'box', halfExtents: [0.02, 0.02, 0.025] }, tcp0);
+    const g = findGraspTarget(model, tcp0, [tall]);
+    expect(g?.obstacleId).toBe('tall');
+    if (!g) return;
+    const gap = gripperGap(s, g.contactOpening);
+    expect(gap).toBeGreaterThanOrEqual(0.0395);
+    expect(gap).toBeLessThanOrEqual(0.0405);
+
+    const qB = offsetQ(model, q0, [0.5, -0.1, 0.1, 0.4, -0.2]);
+    const program: Program = {
+      name: 'tall-box',
+      start: q0,
+      gripperStart: 1,
+      moves: [
+        { id: 'close', type: 'gripper', action: 'close', duration: s.strokeTime + 0.1 },
+        {
+          id: 'carry',
+          type: 'joint',
+          target: { q: qB, pose: poseFromMat4(tcpPose(model, qB)) },
+          profile: 'quintic',
+          speed: 0.5,
+        },
+        { id: 'open', type: 'gripper', action: 'open', duration: s.strokeTime + 0.1 },
+      ],
+    };
+    const traj = planProgram(model, program, { obstacles: [tall] }).trajectory;
+    if (!traj) throw new Error('no trajectory');
+    expect(traj.grasps.map((x) => x.obstacleId)).toEqual(['tall']);
+    const n = model.joints.length;
+    let minDist = Infinity;
+    for (let i = 0; i < traj.t.length; i++) {
+      const obs = obstaclesAtSample(traj, [tall], i);
+      const fk = forwardKinematics(model, traj.q[i] ?? []);
+      // Not attached, so every gripper/part distance is reported within the margin.
+      const rep = checkCollisions(model, fk, obs, {
+        gripperOpening: traj.gripper[i] ?? 1,
+        margin: 0.005,
+      });
+      for (const p of rep.pairs) {
+        const linkRef = p.a.kind === 'link' ? p.a : p.b.kind === 'link' ? p.b : null;
+        const other = p.a.kind === 'obstacle' ? p.a : p.b.kind === 'obstacle' ? p.b : null;
+        if (!linkRef || linkRef.kind !== 'link' || !other || other.kind !== 'obstacle') continue;
+        if (other.id !== 'tall' || linkRef.link !== n) continue;
+        minDist = Math.min(minDist, p.distance);
+        expect(p.distance, `sample ${i}`).toBeGreaterThanOrEqual(-1e-6);
+      }
+    }
+    // The fingers do reach the part while it is held.
+    expect(minDist).toBeLessThan(1e-3);
+  });
+});
+
 describe('findGraspTarget', () => {
   const m = finch();
   const s = spec(m);

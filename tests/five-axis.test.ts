@@ -9,6 +9,7 @@ import {
   defaultIKTargetMode,
   forwardKinematics,
   getBuiltinRobot,
+  gripperLinkLength,
   jacobian,
   solveAnalyticIK,
   solveIK,
@@ -20,12 +21,15 @@ import {
   chain,
   distance,
   expectPoseClose,
+  fromRows,
   mulberry32,
   position,
   randomConfig,
   referenceDHTcp,
+  rotY,
   rotZ,
   rotationDistance,
+  trans,
   uniform,
   wrapAngle,
 } from './helpers';
@@ -104,6 +108,52 @@ describe('finch-f5 forward kinematics', () => {
       expectPoseClose(tcpPose(m, q), referenceDHTcp(m, q), 1e-10, 1e-10, `#${k}`);
       expectPoseClose(forwardKinematics(m, q).tcp, referenceDHTcp(m, q), 1e-10, 1e-10, `fk #${k}`);
     });
+  });
+
+  it('hand-derived zero pose: arm horizontal along +X, claw approaching along +X', () => {
+    const m = finch();
+    if (m.source.kind !== 'dh') throw new Error('expected DH source');
+    expect(m.source.convention).toBe('standard');
+    const r = m.source.rows;
+    const H = Math.PI / 2;
+    // Structure assumed by the derivation below.
+    expect(r.map((x) => x.alpha)).toEqual([-H, 0, -H, H, -H]);
+    expect(r.map((x) => x.theta)).toEqual([0, -H, 0, 0, 0]);
+    expect([r[0]?.a, r[2]?.a, r[3]?.a, r[4]?.a]).toEqual([0, 0, 0, 0]);
+    expect([r[1]?.d, r[2]?.d, r[4]?.d]).toEqual([0, 0, 0]);
+    const d1 = r[0]?.d ?? NaN;
+    const a2 = r[1]?.a ?? NaN;
+    const d4 = r[3]?.d ?? NaN;
+    // Walking the chain at q = 0 (base frame axes x0, y0, z0):
+    //   1: up d1;  Rx(−π/2): x1 = x0, y1 = −z0, z1 = y0.
+    //   2: Rz(−π/2) about z1: x2 = −y1 = z0, y2 = x1 = x0; a2 along x2 = z0
+    //      → origin (0, 0, d1 + a2): the upper arm points straight up.
+    //   3: Rx(−π/2): x3 = z0, y3 = −y0, z3 = x0.
+    //   4: d4 along z3 = x0 → origin (d4, 0, d1 + a2): the forearm is horizontal;
+    //      Rx(π/2): x4 = z0, y4 = x0, z4 = y0.
+    //   5: Rx(−π/2): x5 = z0, y5 = −y0, z5 = x0.
+    // The tool is a pure offset L along the flange Z (= x0), so
+    //   TCP = (d4 + L, 0, d1 + a2) with columns x = z0, y = −y0, z = x0.
+    const tool = m.tool;
+    expectPoseClose(tool, chain(trans(0, 0, tool[14] ?? NaN)), 1e-15, 1e-15, 'tool');
+    const L = tool[14] ?? NaN;
+    const s = m.gripper;
+    if (!s) throw new Error('missing gripper');
+    // Parallel-linkage claw: the closed fingers hang on bars beyond the palm
+    // end, so the tips are at least palm + finger length out and at most one
+    // bar length further (the exact value is checked in gripper.test.ts, where
+    // the TCP must sit midway between the closed fingertips).
+    expect(L).toBeGreaterThanOrEqual(s.palmLength + s.fingerLength - 1e-9);
+    expect(L).toBeLessThanOrEqual(s.palmLength + s.fingerLength + gripperLinkLength(s) + 1e-9);
+    const expected = fromRows([0, 0, 1, d4 + L, 0, -1, 0, 0, 1, 0, 0, d1 + a2, 0, 0, 0, 1]);
+    expectPoseClose(tcpPose(m, [0, 0, 0, 0, 0]), expected, 1e-12, 1e-12, 'tcp');
+    expectPoseClose(
+      forwardKinematics(m, [0, 0, 0, 0, 0]).flange,
+      chain(trans(d4, 0, d1 + a2), rotY(H), rotZ(Math.PI)),
+      1e-12,
+      1e-12,
+      'flange',
+    );
   });
 
   it('flange · tool = tcp, six link frames', () => {
