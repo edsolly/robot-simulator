@@ -151,7 +151,26 @@ export interface RobotModel {
   meta: RobotMeta;
   /** End-effector gripper mounted on the flange, if any. */
   gripper?: GripperSpec;
+  /**
+   * The flange end as it was before a gripper was mounted (tool and shapes),
+   * kept so withGripper can detach or swap grippers. Absent on a robot that
+   * has never had a gripper mounted.
+   */
+  bare?: BareFlange;
 }
+
+/** Flange → TCP transform and shapes of a robot with nothing mounted on its flange. */
+export interface BareFlange {
+  tool: Mat4;
+  linkShapes: LinkShape[][];
+  collisionShapes: LinkShape[][];
+}
+
+/** End-effector types; see each spec. */
+export type GripperSpec = ClawGripperSpec | ParallelGripperSpec | VacuumGripperSpec;
+export type GripperKind = GripperSpec['kind'];
+/** Grippers that grasp between two fingers (gaps, finger frames, contact opening). */
+export type FingerGripperSpec = ClawGripperSpec | ParallelGripperSpec;
 
 /**
  * Two-finger parallel-linkage claw. The palm is mounted on the flange along
@@ -169,7 +188,7 @@ export interface RobotModel {
  * centrelines are one finger thickness further apart, uniformly along the
  * fingers.
  */
-export interface GripperSpec {
+export interface ClawGripperSpec {
   kind: 'claw';
   /** Palm (housing) length along flange +Z and radius (m). */
   palmLength: number;
@@ -182,6 +201,47 @@ export interface GripperSpec {
   minGap: number;
   maxGap: number;
   /** Time for a full close↔open stroke (s). */
+  strokeTime: number;
+}
+
+/**
+ * Parallel-jaw gripper: a rectangular body on the flange with two fingers that
+ * slide straight along flange ±X on a rail at its far end. The fingers stay
+ * parallel to flange +Z and their tips keep the same distance from the flange
+ * at every opening. Gaps are between the inner pad surfaces, as for the claw.
+ */
+export interface ParallelGripperSpec {
+  kind: 'parallel';
+  /** Body length along flange +Z, width along X and depth along Y (m). */
+  bodyLength: number;
+  bodyWidth: number;
+  bodyDepth: number;
+  /** Finger length (along Z beyond the body), width (along Y) and thickness (m). */
+  fingerLength: number;
+  fingerWidth: number;
+  fingerThickness: number;
+  /** Gap between the inner pad surfaces when closed / fully open (m). */
+  minGap: number;
+  maxGap: number;
+  /** Time for a full close↔open stroke (s). */
+  strokeTime: number;
+}
+
+/**
+ * Vacuum gripper: a stem along flange +Z ending in a compliant suction cup.
+ * The TCP sits on the cup lip. "close" turns suction on (opening → 0) and
+ * picks up a part whose face rests against the lip; "open" releases it.
+ * The bellows compress slightly as suction builds (visual only).
+ */
+export interface VacuumGripperSpec {
+  kind: 'vacuum';
+  /** Stem (housing) length along flange +Z and radius (m). */
+  stemLength: number;
+  stemRadius: number;
+  /** Cup lip radius and cup height (m). */
+  cupRadius: number;
+  cupHeight: number;
+  /** Time for suction to build up or release (s). */
   strokeTime: number;
 }
 
@@ -487,8 +547,15 @@ export const FILE_VERSION = 1 as const;
 export interface SceneFile {
   format: typeof SCENE_FORMAT;
   version: typeof FILE_VERSION;
-  /** Built-in robot id, or a full source for custom robots. */
-  robot: { builtin: string } | { custom: RobotSource; name: string; tool?: number[] };
+  /**
+   * Built-in robot id, or a full source for custom robots (`tool` is the bare
+   * flange's tool). `gripper` is the mounted gripper; for a built-in robot it
+   * is omitted when the robot carries its own default gripper (or none), and
+   * null when that default gripper has been removed.
+   */
+  robot: ({ builtin: string } | { custom: RobotSource; name: string; tool?: number[] }) & {
+    gripper?: GripperSpec | null;
+  };
   q: JointVector;
   obstacles: Obstacle[];
   program: Program;

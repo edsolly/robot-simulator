@@ -123,6 +123,7 @@ export {
   serializeProgram,
   parseProgram,
   robotFromSceneEntry,
+  validateGripper,
 } from './fileio/scene';
 export { trajectoryToCSV } from './fileio/csv';
 
@@ -131,6 +132,10 @@ export {
   defaultIKTargetMode,
   gripperGap,
   gripperFingerFrames,
+  gripperFingerShapes,
+  hasFingers,
+  vacuumLipCompliance,
+  VACUUM_REACH,
   gripperLinkAngle,
   gripperLinkFrames,
   gripperLinkLength,
@@ -143,4 +148,12 @@ export {
   shapeExtentAlong,
 } from './robot/gripper';
 export type { GraspTarget } from './robot/gripper';
+export { bareFlange, sameGripper, withGripper } from './robot/mount';
+export {
+  GRIPPER_KIND_NAMES,
+  GRIPPER_PRESETS,
+  findGripperPreset,
+  getGripperPreset,
+} from './robot/grippers';
+export type { GripperPreset } from './robot/grippers';
 export { obstaclesAtSample } from './trajectory/carry';

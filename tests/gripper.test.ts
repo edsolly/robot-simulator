@@ -24,7 +24,7 @@ import {
   tcpPose,
 } from '@core';
 import type {
-  GripperSpec,
+  ClawGripperSpec,
   JointVector,
   Mat4,
   Obstacle,
@@ -47,8 +47,8 @@ function finch(): RobotModel {
   return builtin('finch-f5');
 }
 
-function spec(model: RobotModel): GripperSpec {
-  if (!model.gripper) throw new Error(`${model.id} has no gripper`);
+function spec(model: RobotModel): ClawGripperSpec {
+  if (model.gripper?.kind !== 'claw') throw new Error(`${model.id} has no claw`);
   return model.gripper;
 }
 
@@ -89,7 +89,7 @@ function tipPosition(frame: Mat4, length: number) {
  * half the finger thickness along the finger's local X axis, towards `other`.
  * Exact for any finger tilt, since the pad face is normal to the local X axis.
  */
-function innerTip(frame: Mat4, s: GripperSpec, other: readonly number[]) {
+function innerTip(frame: Mat4, s: ClawGripperSpec, other: readonly number[]) {
   const tip = tipPosition(frame, s.fingerLength);
   const ex = [frame[0] ?? 0, frame[1] ?? 0, frame[2] ?? 0];
   const towards =

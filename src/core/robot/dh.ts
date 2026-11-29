@@ -32,6 +32,7 @@ import {
 import { vNorm } from '../math/vec3';
 import { autoShapes, computeAllowedPairs, detectSphericalWrist, estimateReach } from './geometry';
 import { clampToLimits } from './limits';
+import { withGripper } from './mount';
 
 export interface CompileDHOptions {
   id?: string;
@@ -44,7 +45,11 @@ export interface CompileDHOptions {
   linkRadius?: number;
   /** Rated payload (kg), stored in meta. */
   payloadKg?: number;
-  /** Gripper mounted on the flange (the flange end is then left free of auto shapes). */
+  /**
+   * Gripper mounted on the flange (see withGripper). `tool` is then the bare
+   * flange's tool, restored if the gripper is removed; the TCP moves to the
+   * gripper's grasp point.
+   */
   gripper?: GripperSpec;
 }
 
@@ -157,7 +162,7 @@ export const assembleModel = (args: {
   const { joints, base, tool } = args;
   const size = chainLength(joints, tool);
   const radius = args.linkRadius ?? Math.min(0.07, Math.max(0.015, 0.035 * size));
-  const auto = autoShapes(joints, tool, radius, { gripper: args.gripper !== undefined });
+  const auto = autoShapes(joints, tool, radius);
   const partial: RobotModel = {
     id: args.id,
     name: args.name,
@@ -172,7 +177,6 @@ export const assembleModel = (args: {
     meta: { sphericalWrist: false, reach: 0 },
   };
   if (args.description !== undefined) partial.description = args.description;
-  if (args.gripper) partial.gripper = { ...args.gripper };
   partial.home = args.home
     ? clampToLimits({ ...partial, home: defaultHome(joints) }, args.home)
     : defaultHome(joints);
@@ -182,7 +186,7 @@ export const assembleModel = (args: {
     reach: estimateReach(partial),
   };
   if (args.payloadKg !== undefined) partial.meta.payloadKg = args.payloadKg;
-  return partial;
+  return args.gripper ? withGripper(partial, args.gripper) : partial;
 };
 
 const slug = (s: string) =>

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   BUILTIN_ROBOTS,
   analyzeJacobian,
+  bareFlange,
   checkCollisions,
   clampToLimits,
   forwardKinematics,
@@ -14,11 +15,13 @@ import {
   planProgram,
   poseFromMat4,
   robotFromSceneEntry,
+  sameGripper,
   sampleTrajectory,
   sampleWorkspace,
   solveAnalyticIK,
   solveIK,
   supportsAnalyticIK,
+  withGripper,
   FILE_VERSION,
   SCENE_FORMAT,
 } from '@core';
@@ -27,6 +30,7 @@ import type {
   CollisionReport,
   FKResult,
   GripperCommand,
+  GripperSpec,
   JacobianAnalysis,
   JointVector,
   Mat4,
@@ -157,6 +161,13 @@ export interface SimState {
   grasp: ManualGrasp | null;
   setGripper: (command: GripperCommand) => void;
   toggleGripper: () => void;
+  /**
+   * Mounts `spec` on the current robot's flange (replacing any gripper), or
+   * removes the gripper when null. Keeps the joint pose, obstacles and program
+   * (which is replanned with the new TCP); stops playback and drops any held
+   * part where it is.
+   */
+  mountGripper: (spec: GripperSpec | null) => void;
 
   // obstacles --------------------------------------------------------------
   /** Obstacles as authored (edited by the UI, saved in scene files). */
@@ -470,7 +481,8 @@ export const useSimStore = create<SimState>()((set, get) => {
       const q = [...model.home];
       set({
         robot: model,
-        robotIsBuiltin: BUILTIN_ROBOTS.some((b) => b === model),
+        // A built-in with a swapped gripper (withGripper keeps its source) still counts.
+        robotIsBuiltin: BUILTIN_ROBOTS.some((b) => b === model || b.source === model.source),
         urdfAssets: assets,
         q,
         ...derive(model, q, get().obstacles),
@@ -599,6 +611,28 @@ export const useSimStore = create<SimState>()((set, get) => {
       set({ gripper: { ...get().gripper, command } });
     },
     toggleGripper: () => get().setGripper(get().gripper.command === 'open' ? 'close' : 'open'),
+    mountGripper: (spec) => {
+      const s = get();
+      if (sameGripper(s.robot.gripper, spec ?? undefined)) return;
+      releaseManualGrasp();
+      workspaceWorker?.terminate();
+      workspaceWorker = null;
+      const model = withGripper(s.robot, spec);
+      set({
+        robot: model,
+        playback: { ...s.playback, status: 'stopped', time: 0 },
+        gripper: { opening: 1, command: 'open' },
+        grasp: null,
+        analyticSolutions: [],
+        selectedBranch: null,
+        ikMode: supportsAnalyticIK(model) ? s.ikMode : 'dls',
+        workspacePoints: null,
+        workspaceBusy: false,
+      });
+      refresh(get().q);
+      get().replan();
+      get().clearTrail();
+    },
 
     // obstacles ------------------------------------------------------------
     obstacles: [],
@@ -905,9 +939,20 @@ export const useSimStore = create<SimState>()((set, get) => {
     // scene files ----------------------------------------------------------
     exportScene: () => {
       const s = get();
-      const robotEntry: SceneFile['robot'] = s.robotIsBuiltin
-        ? { builtin: s.robot.id }
-        : { custom: s.robot.source, name: s.robot.name, tool: Array.from(s.robot.tool) };
+      let robotEntry: SceneFile['robot'];
+      if (s.robotIsBuiltin) {
+        robotEntry = { builtin: s.robot.id };
+        // Only record the gripper when it differs from the built-in's own.
+        const own = getBuiltinRobot(s.robot.id)?.gripper;
+        if (!sameGripper(own, s.robot.gripper)) robotEntry.gripper = s.robot.gripper ?? null;
+      } else {
+        robotEntry = {
+          custom: s.robot.source,
+          name: s.robot.name,
+          tool: Array.from(bareFlange(s.robot).tool),
+        };
+        if (s.robot.gripper) robotEntry.gripper = s.robot.gripper;
+      }
       return {
         format: SCENE_FORMAT,
         version: FILE_VERSION,

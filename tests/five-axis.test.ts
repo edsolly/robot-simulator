@@ -138,7 +138,7 @@ describe('finch-f5 forward kinematics', () => {
     expectPoseClose(tool, chain(trans(0, 0, tool[14] ?? NaN)), 1e-15, 1e-15, 'tool');
     const L = tool[14] ?? NaN;
     const s = m.gripper;
-    if (!s) throw new Error('missing gripper');
+    if (s?.kind !== 'claw') throw new Error('missing claw');
     // Parallel-linkage claw: the closed fingers hang on bars beyond the palm
     // end, so the tips are at least palm + finger length out and at most one
     // bar length further (the exact value is checked in gripper.test.ts, where

@@ -8,6 +8,7 @@ import {
   PROGRAM_FORMAT,
   SCENE_FORMAT,
   type DHRow,
+  type GripperSpec,
   type JointLimits,
   type Move,
   type Obstacle,
@@ -23,6 +24,7 @@ import {
 import { compileDH } from '../robot/dh';
 import { parseURDF } from '../robot/urdf';
 import { getBuiltinRobot } from '../robot/library';
+import { withGripper } from '../robot/mount';
 
 export class SceneParseError extends Error {
   override name = 'SceneParseError';
@@ -290,7 +292,67 @@ const robotSource = (v: unknown, path: string): RobotSource => {
   return fail(`${path}.kind`, 'must be "dh" or "urdf"');
 };
 
+/** Gripper spec: every dimension positive, and minGap ≥ 0 < maxGap for finger grippers. */
+export const validateGripper = (v: unknown, path = 'gripper'): GripperSpec => {
+  const o = obj(v, path);
+  const p = (k: string) => positive(o[k], `${path}.${k}`);
+  const gaps = () => {
+    const minGap = nonNegative(o.minGap, `${path}.minGap`);
+    const maxGap = positive(o.maxGap, `${path}.maxGap`);
+    if (maxGap <= minGap) fail(`${path}.maxGap`, 'must be greater than minGap');
+    return { minGap, maxGap };
+  };
+  switch (o.kind) {
+    case 'claw':
+      return {
+        kind: 'claw',
+        palmLength: p('palmLength'),
+        palmRadius: p('palmRadius'),
+        fingerLength: p('fingerLength'),
+        fingerWidth: p('fingerWidth'),
+        fingerThickness: p('fingerThickness'),
+        ...gaps(),
+        strokeTime: p('strokeTime'),
+      };
+    case 'parallel':
+      return {
+        kind: 'parallel',
+        bodyLength: p('bodyLength'),
+        bodyWidth: p('bodyWidth'),
+        bodyDepth: p('bodyDepth'),
+        fingerLength: p('fingerLength'),
+        fingerWidth: p('fingerWidth'),
+        fingerThickness: p('fingerThickness'),
+        ...gaps(),
+        strokeTime: p('strokeTime'),
+      };
+    case 'vacuum':
+      return {
+        kind: 'vacuum',
+        stemLength: p('stemLength'),
+        stemRadius: p('stemRadius'),
+        cupRadius: p('cupRadius'),
+        cupHeight: p('cupHeight'),
+        strokeTime: p('strokeTime'),
+      };
+    default:
+      return fail(
+        `${path}.kind`,
+        `must be one of "claw", "parallel", "vacuum" (found ${JSON.stringify(o.kind)})`,
+      );
+  }
+};
+
 const robotEntry = (v: unknown, path: string): SceneFile['robot'] => {
+  const entry = robotBase(v, path);
+  const o = v as Obj;
+  if (o.gripper !== undefined) {
+    entry.gripper = o.gripper === null ? null : validateGripper(o.gripper, `${path}.gripper`);
+  }
+  return entry;
+};
+
+const robotBase = (v: unknown, path: string): SceneFile['robot'] => {
   const o = obj(v, path);
   if ('builtin' in o) {
     const id = str(o.builtin, `${path}.builtin`);
@@ -366,8 +428,23 @@ export const parseProgram = (text: string): Program => {
   return matchOrder(validateProgram(o, 'program'), o);
 };
 
-/** Rebuilds a RobotModel from a scene file's robot entry (built-ins by identity). */
+/**
+ * Rebuilds a RobotModel from a scene file's robot entry, with its gripper
+ * mounted (an unmodified built-in is returned by identity).
+ */
 export const robotFromSceneEntry = (entry: SceneFile['robot']): RobotModel => {
+  const model = robotWithoutEntryGripper(entry);
+  if (entry.gripper === undefined) return model;
+  try {
+    return withGripper(model, entry.gripper);
+  } catch (e) {
+    throw new SceneParseError(
+      `The gripper could not be mounted: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+};
+
+const robotWithoutEntryGripper = (entry: SceneFile['robot']): RobotModel => {
   if ('builtin' in entry) {
     const r = getBuiltinRobot(entry.builtin);
     if (!r) throw new SceneParseError(`Unknown built-in robot "${entry.builtin}"`);

@@ -66,12 +66,7 @@ export interface AutoShapes {
  * a base pedestal, the flange and a tool stub. Collision geometry uses capsules
  * that cover the same volumes (the pedestal is a cylinder).
  */
-export const autoShapes = (
-  joints: Joint[],
-  tool: Mat4,
-  radius: number,
-  opts: { gripper?: boolean } = {},
-): AutoShapes => {
+export const autoShapes = (joints: Joint[], tool: Mat4, radius: number): AutoShapes => {
   const n = joints.length;
   const linkShapes: LinkShape[][] = [];
   const collisionShapes: LinkShape[][] = [];
@@ -140,9 +135,9 @@ export const autoShapes = (
       });
     }
 
-    if (i === n && !opts.gripper) {
+    if (i === n) {
       // Flange disc at L_n, facing along L_n's z axis, and a stub to the TCP
-      // (omitted when a gripper is mounted: the gripper occupies the flange).
+      // (role 'tool'; withGripper removes it when a gripper is mounted).
       const L = joint.post;
       const z = mat4Column(L, 2);
       const o = mat4Translation(L);
