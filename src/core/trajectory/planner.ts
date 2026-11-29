@@ -194,11 +194,15 @@ export const planProgram = (
     gripper[gripper.length - 1] = target;
     opening = target;
     if (found) {
-      // Attached once the fingers reach the object (end of the stroke).
-      const contact = Math.min(
-        q.length - 1,
-        first + Math.max(0, Math.ceil(stroke / dt - 1e-9) - 1),
-      );
+      // Attached at the first sample where the opening reaches the contact
+      // opening (the finger boxes then just touch the part).
+      let contact = q.length - 1;
+      for (let i = first; i < q.length; i++) {
+        if (Math.abs(gripper[i]! - target) <= 1e-12) {
+          contact = i;
+          break;
+        }
+      }
       holding = { ...found, startIndex: contact };
     }
     return true;

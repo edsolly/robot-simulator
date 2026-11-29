@@ -6,7 +6,7 @@ import { planProgram } from './planner';
 import { obstaclesAtSample } from './carry';
 import { solveIK } from '../ik/dls';
 import { checkCollisions } from '../collision/check';
-import { gripperGap } from '../robot/gripper';
+import { findGraspTarget, gripperGap, shapeExtentAlong } from '../robot/gripper';
 import { mat4FromPose, poseFromMat4 } from '../math/quat';
 import { mat4FromTranslation, mat4Multiply, mat4Translation } from '../math/mat4';
 import { vDist } from '../math/vec3';
@@ -228,6 +228,136 @@ describe('gripper moves and grasps', () => {
     for (let i = s.startIndex; i <= s.endIndex; i += 10) {
       const T = tcpPose(finch, traj.q[i]!);
       expect(T[8]! * z0[0]! + T[9]! * z0[1]! + T[10]! * z0[2]!).toBeCloseTo(1, 6);
+    }
+  });
+});
+
+describe('finger/part contact while picking (regression)', () => {
+  const down = mat4FromTranslation([0, 0, 0]);
+  const parts: [string, Obstacle['shape']][] = [
+    ['box', { kind: 'box', halfExtents: [0.02, 0.02, 0.025] }],
+    ['cylinder', { kind: 'cylinder', radius: 0.018, halfHeight: 0.025 }],
+    ['sphere', { kind: 'sphere', radius: 0.02 }],
+    ['narrow box', { kind: 'box', halfExtents: [0.012, 0.015, 0.02] }],
+  ];
+  for (const [label, shape] of parts) {
+    it(`${label}: fingers never penetrate the part, grasp starts when the opening reaches contact`, () => {
+      // Claw pointing down with the home orientation, TCP at the part centre.
+      const R = tcpPose(finch, finch.home);
+      const at = (x: number, y: number, z: number) => {
+        const T = new Float64Array(R);
+        T[12] = x;
+        T[13] = y;
+        T[14] = z;
+        return T;
+      };
+      const centre = at(0.3, -0.15, 0.0655);
+      const station: Obstacle = {
+        id: 'station',
+        name: 'station',
+        shape: { kind: 'box', halfExtents: [0.06, 0.06, 0.02] },
+        pose: { position: [0.3, -0.15, 0.02], quaternion: [0, 0, 0, 1] },
+      };
+      const obj: Obstacle = {
+        id: 'part',
+        name: label,
+        shape,
+        pose: { position: [0.3, -0.15, 0.0655], quaternion: [0, 0, 0, 1] },
+        grabbable: true,
+      };
+      const high = at(0.3, -0.15, 0.15);
+      const program: Program = {
+        name: 'pick',
+        start: [...finch.home],
+        moves: [
+          {
+            id: 'ptp',
+            type: 'joint',
+            target: wp(high, solveIK(finch, high, finch.home).q),
+            profile: 'quintic',
+            speed: 0.6,
+          },
+          { id: 'lin', type: 'linear', target: wp(centre), speed: 0.1, acceleration: 0.5 },
+          { id: 'close', type: 'gripper', action: 'close', duration: 0.7 },
+          { id: 'up', type: 'linear', target: wp(high), speed: 0.1, acceleration: 0.5 },
+        ],
+      };
+      const { trajectory, issues } = planProgram(finch, program, { obstacles: [station, obj] });
+      expect(issues.filter((i) => i.severity === 'error')).toEqual([]);
+      const t = trajectory!;
+      expect(t.grasps.length).toBe(1);
+      const g = t.grasps[0]!;
+      const contact = t.gripper[g.startIndex]!;
+      // Parallel fingers: contact at the part's width across the jaws (the 5-axis
+      // arm leaves the twist free, so measure along the actual jaw direction).
+      const T = tcpPose(finch, t.q[g.startIndex]!);
+      const width = shapeExtentAlong(shape, mat4FromPose(obj.pose), [T[0]!, T[1]!, T[2]!]);
+      if (shape.kind === 'sphere') {
+        // Curved part: the rising pads touch it slightly above its equator.
+        expect(gripperGap(FINCH_GRIPPER, contact)).toBeLessThanOrEqual(width + 1e-9);
+        expect(width - gripperGap(FINCH_GRIPPER, contact)).toBeLessThan(2e-3);
+      } else {
+        expect(Math.abs(gripperGap(FINCH_GRIPPER, contact) - width)).toBeLessThan(5e-4);
+      }
+      // The interval starts at the first sample where the opening reaches contact.
+      expect(t.gripper[g.startIndex - 1]!).toBeGreaterThan(contact);
+      for (let i = 0; i < t.q.length; i++) {
+        const live = obstaclesAtSample(t, [station, obj], i);
+        const attached = i >= g.startIndex && i <= g.endIndex ? ['part'] : [];
+        const rep = checkCollisions(finch, forwardKinematics(finch, t.q[i]!), live, {
+          gripperOpening: t.gripper[i]!,
+          attachedObstacleIds: attached,
+          margin: 0.001,
+        });
+        for (const p of rep.pairs) {
+          if (p.b.kind === 'obstacle' && p.b.id === 'part' && p.a.kind === 'link') {
+            expect(p.distance, `sample ${i}`).toBeGreaterThanOrEqual(-1e-6);
+          }
+        }
+      }
+      // At contact the fingers just touch the part (within 0.1 mm).
+      const live = obstaclesAtSample(t, [obj], g.startIndex);
+      const rep = checkCollisions(finch, forwardKinematics(finch, t.q[g.startIndex]!), live, {
+        gripperOpening: contact,
+        margin: 1e-4,
+      });
+      expect(rep.pairs.some((p) => p.b.kind === 'obstacle' && p.b.id === 'part')).toBe(true);
+      expect(down[15]).toBe(1);
+    });
+  }
+
+  it('manual path: findGraspTarget contact opening leaves the fingers just touching', () => {
+    const tcp = tcpPose(finch, finch.home);
+    for (const [, shape] of parts) {
+      const obj: Obstacle = { id: 'p', name: 'p', shape, pose: poseFromMat4(tcp), grabbable: true };
+      const t = findGraspTarget(finch, tcp, [obj])!;
+      const fk = forwardKinematics(finch, finch.home);
+      const at = (o: number) =>
+        Math.min(
+          Infinity,
+          ...checkCollisions(finch, fk, [obj], { gripperOpening: o, margin: 0.01 }).pairs.map(
+            (p) => p.distance,
+          ),
+        );
+      expect(at(t.contactOpening)).toBeGreaterThanOrEqual(-1e-6);
+      expect(at(t.contactOpening)).toBeLessThan(1e-4);
+      expect(at(Math.max(0, t.contactOpening - 0.01))).toBeLessThan(0);
+    }
+  });
+});
+
+describe('parallel-linkage grasp quality (regression)', () => {
+  it('a 40 × 40 × 50 mm box contacts at a 40 mm gap for any grip height', () => {
+    const box: Obstacle['shape'] = { kind: 'box', halfExtents: [0.02, 0.02, 0.025] };
+    const tcp = tcpPose(finch, finch.home);
+    for (const gz of [-0.015, -0.01, 0, 0.005, 0.01]) {
+      // Part centre gz along the approach axis from the TCP.
+      const pose = poseFromMat4(mat4Multiply(tcp, mat4FromTranslation([0, 0, gz])));
+      const t = findGraspTarget(finch, tcp, [
+        { id: 'b', name: 'b', shape: box, pose, grabbable: true },
+      ]);
+      expect(t, `gz ${gz}`).not.toBeNull();
+      expect(Math.abs(gripperGap(FINCH_GRIPPER, t!.contactOpening) - 0.04)).toBeLessThan(5e-4);
     }
   });
 });

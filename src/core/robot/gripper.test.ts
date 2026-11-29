@@ -4,7 +4,9 @@ import { getBuiltinRobot, FINCH_GRIPPER } from './library';
 import {
   defaultIKTargetMode,
   findGraspTarget,
-  gripperFingerAngle,
+  gripperLinkAngle,
+  gripperLinkFrames,
+  gripperLinkLength,
   gripperFingerFrames,
   gripperGap,
   gripperShapes,
@@ -77,42 +79,73 @@ describe('Finch F5 model', () => {
 });
 
 describe('gripper geometry', () => {
-  it('gap is linear in the opening and matches the finger frames', () => {
+  it('gap is linear in the opening and uniform along the parallel fingers', () => {
     expect(gripperGap(spec, 0)).toBe(spec.minGap);
     expect(gripperGap(spec, 1)).toBe(spec.maxGap);
     expect(gripperGap(spec, -1)).toBe(spec.minGap);
     expect(gripperGap(spec, 2)).toBe(spec.maxGap);
+    let lastTip = Infinity;
     for (const o of [0, 0.25, 0.5, 0.8, 1]) {
       const [l, r] = gripperFingerFrames(spec, o);
-      const tl = mat4TransformPoint(l, [0, 0, spec.fingerLength]);
-      const tr = mat4TransformPoint(r, [0, 0, spec.fingerLength]);
-      // Gap between the inner contact pads: tip centres offset by t/2 along each finger's local x.
-      const beta = gripperFingerAngle(spec, o);
-      const pad = (spec.fingerThickness / 2) * Math.cos(beta);
-      expect(tl[0] - pad - (tr[0] + pad)).toBeCloseTo(gripperGap(spec, o), 12);
-      // Symmetric about the flange YZ plane, in the XZ plane.
-      expect(tl[0]).toBeCloseTo(-tr[0], 12);
-      expect(tl[1]).toBeCloseTo(0, 12);
-      expect(tl[2]).toBeCloseTo(tr[2], 12);
-      // Fingers pivot at the far end of the palm.
-      expect(mat4Translation(l)[2]).toBeCloseTo(spec.palmLength, 12);
+      // Finger bodies stay parallel to flange +Z.
+      for (const f of [l, r])
+        mat4Column(f, 2).forEach((v, i) => expect(v).toBeCloseTo([0, 0, 1][i]!, 15));
+      for (const frac of [0, 0.5, 1]) {
+        const pl = mat4TransformPoint(l, [-spec.fingerThickness / 2, 0, frac * spec.fingerLength]);
+        const pr = mat4TransformPoint(r, [spec.fingerThickness / 2, 0, frac * spec.fingerLength]);
+        // Inner pad surfaces are gripperGap apart all along the finger.
+        expect(pl[0] - pr[0]).toBeCloseTo(gripperGap(spec, o), 12);
+        expect(pl[1]).toBe(0);
+        expect(pl[2]).toBeCloseTo(pr[2], 12);
+      }
+      // Tips move towards the palm as the claw opens, but never into it.
+      const tip = gripperTipDistance(spec, o);
+      expect(tip).toBeLessThanOrEqual(lastTip + 1e-12);
+      expect(mat4Translation(l)[2]).toBeGreaterThan(spec.palmLength);
+      expect(tip).toBeCloseTo(mat4Translation(l)[2] + spec.fingerLength, 12);
+      lastTip = tip;
     }
-    expect(gripperFingerAngle(spec, 1)).toBeGreaterThan(gripperFingerAngle(spec, 0));
-    expect(gripperFingerAngle(spec, 0.5)).toBeCloseTo(0, 12);
-    expect(mat4Column(gripperFingerFrames(spec, 0.5)[0], 2)[2]).toBeCloseTo(1, 12);
+    expect(gripperLinkAngle(spec, 0)).toBe(0);
+    expect(gripperLinkAngle(spec, 1)).toBeCloseTo(Math.PI / 4, 12);
   });
 
-  it('shapes: palm cylinder, cross-bar and two finger boxes along the fingers', () => {
+  it('links form parallelograms with the fingers', () => {
+    const len = gripperLinkLength(spec);
+    for (const o of [0, 0.4, 1]) {
+      const links = gripperLinkFrames(spec, o);
+      expect(links.length).toBe(4);
+      const [l, r] = gripperFingerFrames(spec, o);
+      links.forEach((frame, k) => {
+        const finger = k < 2 ? l : r;
+        const end = mat4TransformPoint(frame, [0, 0, len]);
+        // Bar ends lie on the finger's centre line (x) and move with it.
+        expect(end[0]).toBeCloseTo(mat4Translation(finger)[0], 12);
+        // All bars of one finger are parallel.
+        mat4Column(frame, 2).forEach((v, i) =>
+          expect(v).toBeCloseTo(mat4Column(links[k < 2 ? 0 : 2]!, 2)[i]!, 12),
+        );
+      });
+      // Driver bar ends at the finger frame origin height.
+      expect(mat4TransformPoint(links[0]!, [0, 0, len])[2]).toBeCloseTo(mat4Translation(l)[2], 12);
+    }
+  });
+
+  it('shapes: palm cylinder, two finger boxes along the fingers, four link bars', () => {
     const shapes = gripperShapes(spec, 0.3);
-    expect(shapes.map((s) => s.shape.kind)).toEqual(['cylinder', 'box', 'box', 'box']);
+    expect(shapes.map((s) => s.shape.kind)).toEqual([
+      'cylinder',
+      'box',
+      'box',
+      'box',
+      'box',
+      'box',
+      'box',
+    ]);
     expect(shapes.every((s) => s.role === 'tool')).toBe(true);
     const [l] = gripperFingerFrames(spec, 0.3);
-    const fingerCentre = mat4Translation(shapes[2]!.pose);
+    const fingerCentre = mat4Translation(shapes[1]!.pose);
     const expected = mat4TransformPoint(l, [0, 0, spec.fingerLength / 2]);
     fingerCentre.forEach((v, i) => expect(v).toBeCloseTo(expected[i]!, 12));
-    // Finger box long axis is the finger's local +Z.
-    const z = mat4Column(shapes[2]!.pose, 2);
-    mat4Column(l, 2).forEach((v, i) => expect(z[i]).toBeCloseTo(v, 12));
   });
 
   it('shape extents along a direction', () => {
@@ -153,8 +186,8 @@ describe('findGraspTarget', () => {
   it('finds a part centred between the fingers with the contact opening', () => {
     const t = findGraspTarget(finch, tcp, [at('a', cube(0.015), [0, 0, -0.01])]);
     expect(t?.obstacleId).toBe('a');
-    expect(t!.contactOpening).toBeCloseTo((0.03 - spec.minGap) / (spec.maxGap - spec.minGap), 12);
-    expect(gripperGap(spec, t!.contactOpening)).toBeCloseTo(0.03, 12);
+    expect(t!.contactOpening).toBeCloseTo((0.03 - spec.minGap) / (spec.maxGap - spec.minGap), 9); // bisection on the finger boxes
+    expect(gripperGap(spec, t!.contactOpening)).toBeCloseTo(0.03, 9);
     // offset = TCP⁻¹ · object
     expect(mat4Translation(t!.offset)[2]).toBeCloseTo(-0.01, 12);
   });

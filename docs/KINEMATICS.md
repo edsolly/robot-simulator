@@ -430,10 +430,10 @@ Joints: base yaw, shoulder pitch, elbow pitch, forearm roll, wrist pitch.
 | 5   | 0     | −90   | 0     | 0     | ±115       | 180 | 540 |
 
 The flange L₅ sits at the wrist centre, where axes 4 and 5 intersect. Its z
-axis is the approach direction. The tool is `Tz(0.0975)`, which puts the TCP
+axis is the approach direction. The tool is `Tz(0.1175)`, which puts the TCP
 midway between the closed fingertips (§10). Home is `[0, 10, 30, 0, 50]°`:
-the claw points straight down and the TCP is at about (0.19, 0, 0.09) m.
-Payload 0.5 kg, reach ≈ 0.62 m. At q5 = 0 the approach axis is parallel to
+the claw points straight down and the TCP is at about (0.19, 0, 0.07) m.
+Payload 0.5 kg, reach ≈ 0.64 m. At q5 = 0 the approach axis is parallel to
 the roll axis, which is the arm's wrist singularity.
 
 ## 9. Arms with fewer than six joints
@@ -516,38 +516,55 @@ normalised into the limits and labelled exactly as in §5.2.
 ### 10.1 Claw geometry (`robot/gripper.ts`)
 
 All gripper geometry is in flange coordinates. The palm is a cylinder along
-+Z from 0 to `palmLength`. Two fingers pivot at `(±p, 0, palmLength)` and
-extend along their local +Z axis. Each is tilted about Y by ±β, where β > 0
-opens the claw, so the fingers close along ±X and are symmetric about the
-flange YZ plane. The tip gap is measured between the inner faces of the
-fingertips. Each pad is the tip centre offset by t/2 along the finger's
-local x axis (L = fingerLength, t = fingerThickness, o = opening):
++Z from 0 to `palmLength`. The claw uses a **parallel linkage** (a four-bar
+parallelogram). Each finger is carried by two parallel bars of length ℓ that
+pivot on the palm, so the finger body stays parallel to flange +Z at every
+opening and only translates along an arc. The fingers close along ±X and are
+symmetric about the flange YZ plane.
+
+With bar angle γ, measured from +Z with outwards positive
+(L = fingerLength, t = fingerThickness, o = opening):
 
 ```
-gap(o) = minGap + (maxGap − minGap)·o            (0 closed … 1 open)
-gap    = 2·(p + L·sin β − (t/2)·cos β)
-p      = ((minGap + maxGap)/2 + t)/2              (β = 0 at the mid gap)
-β      = φ + asin((gap/2 − p)/R),  R = √(L² + t²/4),  φ = atan2(t/2, L)
+gap(o)   = minGap + (maxGap − minGap)·o          (0 closed … 1 open)
+finger x = p0 + ℓ·sin γ,      finger base z = zp + ℓ·cos γ
+gap      = 2·(x − t/2)                           (inner pads, uniform along the finger)
+p0       = minGap/2 + t/2,    ℓ = (maxGap − minGap)/(2·sin γmax),   γmax = 45°
+sin γ    = (gap − minGap)/(2ℓ)
+zp       = palmLength + ℓ·(1 − cos γmax) + 4 mm − ℓ
 ```
+
+The pivot height `zp` keeps the finger base at least 4 mm beyond the palm at
+every opening. As the claw opens, the fingertips move towards the palm by
+`ℓ·(1 − cos γ)`, which is 13.5 mm for the Finch at fully open.
 
 **Convention.** `gripperGap`, `minGap` and `maxGap` measure the distance
-between the inner contact (pad) surfaces of the fingertips, not between
-finger centrelines. A part touches both fingers exactly when the gap equals
-its width across the jaws, which is how `contactOpening` is defined. At the
-tips the centrelines are one finger thickness further apart: `gap + t·cos β`,
-which is about `gap + t` for the small tilt angles used.
+between the inner contact (pad) surfaces of the fingers, not between finger
+centrelines. The centrelines are always exactly `gap + t` apart. Because the
+fingers stay parallel, the pad gap is the same along the whole finger. A part
+whose side faces lie within the finger length is therefore touched exactly
+when the gap equals its width across the jaws, whatever its height. A curved
+part, such as a sphere, can be touched slightly above its equator, because the
+fingertips have moved towards the palm.
 
-`gripperFingerFrames` returns `T(±p, 0, palmLength)·Ry(±β)`.
-`gripperShapes` returns, all with role `'tool'`:
+API:
 
-- the palm cylinder;
-- a cross-bar box at the pivots;
-- two finger boxes, each with half-extents `(t/2, width/2, L/2)`, placed half a
-  finger length along the finger.
+- `gripperFingerFrames(spec, o)` returns pure translations `T(±x, 0, z)`. Each
+  finger body runs from the frame origin along local +Z for `L`, with its
+  inner pad at local `x = ∓t/2`.
+- `gripperLinkFrames(spec, o)` returns the four bars
+  `[left driver, left follower, right driver, right follower]`. Each frame's
+  origin is the palm pivot, its local +Z runs along the bar, and the bar is
+  `gripperLinkLength(spec)` long. Drivers pivot at `(±p0, +w, zp)`, where w is
+  half the finger width plus the bar half-thickness. Followers pivot at
+  `(±p0, −w, zp + 10 mm)`, which closes the parallelogram with the finger.
+- `gripperShapes(spec, o)` returns
+  `[palm cylinder, left finger box, right finger box, 4 bar boxes]`, all with
+  role `'tool'`. Each finger box has half-extents `(t/2, width/2, L/2)`.
 
 The TCP sits midway between the closed fingertips, at
-`Tz(palmLength + L·cos β(0))`. A model with a gripper gets no auto flange disc
-or tool stub.
+`Tz(zp + ℓ + L) = gripperToolTransform(spec)`, which is `Tz(0.1175)` for the
+Finch. A model with a gripper gets no auto flange disc or tool stub.
 
 ### 10.2 Grasp detection
 
@@ -568,8 +585,15 @@ the current opening, so a closing claw keeps its target. The nearest
 candidate wins. The result is
 `{ obstacleId, offset = TCP⁻¹·object, contactOpening }`. Scene files require
 `grabbable` to be a boolean; any other value raises `SceneParseError`. The
-contact opening is
-`contactOpening = clamp((width_x − minGap)/(maxGap − minGap), 0, 1)`.
+contact opening is where the **finger collision boxes** (the same shapes
+`checkCollisions` uses) first touch the part while closing. The clearance
+between the fingers and the part shrinks monotonically as the claw closes, so
+40 bisection steps on `fingerClearance(o) = 0` find it, and the returned
+opening is the upper bracket, so the fingers never penetrate. It is 0 if the
+part is narrower than the closed claw. A part that intersects the open fingers
+is rejected. For a part whose side faces span the fingertips, this is exactly
+`(width_x − minGap)/(maxGap − minGap)`. For curved parts the pads can touch
+above the equator, so it can be slightly smaller.
 
 ### 10.3 Collision
 
@@ -600,8 +624,10 @@ calls `findGraspTarget` at the current TCP. It uses each object's pose at
 that time, so a part released by an earlier move is picked up from where it
 was dropped.
 
-- If a target is found, the claw closes only to `contactOpening`. A
-  `GraspInterval` starts at the sample where the stroke ends.
+- If a target is found, the claw closes only to `contactOpening`. The
+  `GraspInterval` starts at the first sample where the opening reaches
+  `contactOpening`, so the fingers never penetrate the part before it is
+  attached.
 - If nothing is found, or no obstacles were passed, the claw closes fully and
   nothing is grasped.
 

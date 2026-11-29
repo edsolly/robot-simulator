@@ -154,26 +154,27 @@ export interface RobotModel {
 }
 
 /**
- * Two-finger claw gripper. The palm is mounted on the flange along flange +Z;
- * two fingers pivot at the far end of the palm, symmetrically about the
- * flange XZ plane, and close towards each other along flange ±X. For a robot
- * with a gripper, `RobotModel.tool` places the TCP midway between the
- * fingertips when closed, so IK targets are grasp points.
+ * Two-finger parallel-linkage claw. The palm is mounted on the flange along
+ * flange +Z; each finger is carried by two parallel bars pivoting on the palm,
+ * so the fingers stay parallel to flange +Z, symmetric about the flange YZ
+ * plane, and close towards each other along flange ±X. For a robot with a
+ * gripper, `RobotModel.tool` places the TCP midway between the fingertips when
+ * closed, so IK targets are grasp points.
  *
  * `opening` is normalised: 0 = closed (tip gap = minGap), 1 = open (maxGap).
  *
  * Gaps (gripperGap, minGap, maxGap) are measured between the INNER contact
- * (pad) surfaces of the two fingertips, not between finger centrelines: a part
- * is touched exactly when the gap equals its width across the jaws. At the
- * tips the centrelines are one finger thickness further apart (t·cos β for
- * fingers tilted by β).
+ * (pad) surfaces of the two fingers, not between finger centrelines: a part
+ * is touched exactly when the gap equals its width across the jaws. The
+ * centrelines are one finger thickness further apart, uniformly along the
+ * fingers.
  */
 export interface GripperSpec {
   kind: 'claw';
   /** Palm (housing) length along flange +Z and radius (m). */
   palmLength: number;
   palmRadius: number;
-  /** Finger length from pivot to tip, width (along Y) and thickness (m). */
+  /** Finger body length, width (along Y) and thickness (m). */
   fingerLength: number;
   fingerWidth: number;
   fingerThickness: number;
