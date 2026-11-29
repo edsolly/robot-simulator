@@ -796,10 +796,20 @@ export const useSimStore = create<SimState>()((set, get) => {
       set({ playback: { ...get().playback, speed: Math.max(0.05, Math.min(4, speed)) } }),
     setLoop: (loop) => set({ playback: { ...get().playback, loop } }),
     seek: (time) => {
+      if (!get().plan?.trajectory) return;
+      if (get().playback.status === 'stopped' && get().grasp) {
+        // Programs plan grasps from the authored layout, so drop any manual hold first.
+        releaseManualGrasp();
+        get().replan();
+      }
       const traj = get().plan?.trajectory;
       if (!traj) return;
       const t = Math.max(0, Math.min(traj.duration, time));
-      set({ playback: { ...get().playback, time: t } });
+      const { playback } = get();
+      // Scrubbing from stopped enters paused, so the gripper and carried parts
+      // follow the trajectory at the new time instead of the manual state.
+      const status = playback.status === 'stopped' ? 'paused' : playback.status;
+      set({ playback: { ...playback, time: t, status } });
       applyQ(sampleTrajectory(traj, t).q);
     },
     tick: (dt) => {
