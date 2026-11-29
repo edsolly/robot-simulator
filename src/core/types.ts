@@ -149,7 +149,37 @@ export interface RobotModel {
   /** Link index pairs [i, j] (i < j) excluded from self-collision. */
   allowedCollisionPairs: [number, number][];
   meta: RobotMeta;
+  /** End-effector gripper mounted on the flange, if any. */
+  gripper?: GripperSpec;
 }
+
+/**
+ * Two-finger claw gripper. The palm is mounted on the flange along flange +Z;
+ * two fingers pivot at the far end of the palm, symmetrically about the
+ * flange XZ plane, and close towards each other along flange ±X. For a robot
+ * with a gripper, `RobotModel.tool` places the TCP midway between the
+ * fingertips when closed, so IK targets are grasp points.
+ *
+ * `opening` is normalised: 0 = closed (tip gap = minGap), 1 = open (maxGap).
+ */
+export interface GripperSpec {
+  kind: 'claw';
+  /** Palm (housing) length along flange +Z and radius (m). */
+  palmLength: number;
+  palmRadius: number;
+  /** Finger length from pivot to tip, width (along Y) and thickness (m). */
+  fingerLength: number;
+  fingerWidth: number;
+  fingerThickness: number;
+  /** Fingertip gap when closed / fully open (m). */
+  minGap: number;
+  maxGap: number;
+  /** Time for a full close↔open stroke (s). */
+  strokeTime: number;
+}
+
+/** Gripper action in programs and from the UI. */
+export type GripperCommand = 'open' | 'close';
 
 export interface FKResult {
   /** World poses J_1..J_n (length n). */
@@ -189,7 +219,22 @@ export interface JacobianAnalysis {
 // Inverse kinematics
 // ---------------------------------------------------------------------------
 
+/**
+ * Which part of a target pose IK must match.
+ * - 'pose': position and full orientation (6 constraints).
+ * - 'position-axis': position and the TCP +Z (approach) direction; the twist
+ *   about that axis is left to the arm (5 constraints). Default for 5-joint arms.
+ * - 'position': position only (3 constraints).
+ */
+export type IKTargetMode = 'pose' | 'position-axis' | 'position';
+
 export interface IKOptions {
+  /**
+   * Constraint set. When omitted, defaultIKTargetMode(model) is used:
+   * 'pose' for ≥6 joints, 'position-axis' for 5, 'position' for fewer.
+   * `positionOnly: true` is equivalent to 'position'.
+   */
+  targetMode?: IKTargetMode;
   maxIterations: number;
   /** Position tolerance (m). */
   positionTolerance: number;
@@ -276,14 +321,37 @@ export interface WaitMove extends MoveBase {
   duration: number;
 }
 
-export type Move = JointMove | LinearMove | CircularMove | WaitMove;
+/** Opens or closes the gripper; the arm holds still for `duration` (s). */
+export interface GripperMove extends MoveBase {
+  type: 'gripper';
+  action: GripperCommand;
+  /** ≥ the time the stroke takes (from GripperSpec.strokeTime); planner extends if shorter. */
+  duration: number;
+}
+
+export type Move = JointMove | LinearMove | CircularMove | WaitMove | GripperMove;
 export type MoveType = Move['type'];
 
 export interface Program {
   name: string;
   /** Joint configuration the program starts from. */
   start: JointVector;
+  /** Gripper opening (0..1) at program start. Default 1 (open). */
+  gripperStart?: number;
   moves: Move[];
+}
+
+/**
+ * An object carried by the gripper during part of a trajectory. Between
+ * startIndex and endIndex (inclusive) the obstacle's world pose is
+ * TCP(sample) · offset; after endIndex it stays where it was released.
+ */
+export interface GraspInterval {
+  obstacleId: string;
+  startIndex: number;
+  endIndex: number;
+  /** TCP → object transform captured when the gripper closed. */
+  offset: Mat4;
 }
 
 export interface TrajectorySegment {
@@ -306,6 +374,10 @@ export interface Trajectory {
   /** TCP positions, xyz triples, length 3N. */
   tcp: Float32Array;
   segments: TrajectorySegment[];
+  /** Gripper opening (0..1) per sample, length N (constant 1 for robots without a gripper). */
+  gripper: Float32Array;
+  /** Objects picked up and carried (only computed when obstacles are passed to planProgram). */
+  grasps: GraspInterval[];
 }
 
 export type PlanIssueKind =
@@ -347,6 +419,8 @@ export interface Obstacle {
   shape: Shape;
   /** World pose (Z-up). */
   pose: Pose;
+  /** Can be picked up by a gripper (a "part"). Default false (fixed fixture). */
+  grabbable?: boolean;
 }
 
 export type ColliderRef =
@@ -373,6 +447,17 @@ export interface CollisionOptions {
   /** Report pairs closer than this (m). Default 0. */
   margin: number;
   selfCollision: boolean;
+  /**
+   * Gripper opening (0..1). When the model has a gripper, its palm and finger
+   * shapes at this opening are checked as part of the last link. Default 1.
+   */
+  gripperOpening: number;
+  /**
+   * Obstacles currently held by the gripper. They are not checked against the
+   * last link or the gripper, but are checked against the other links and
+   * against every other obstacle (a carried part can hit a fixture).
+   */
+  attachedObstacleIds: string[];
 }
 
 // ---------------------------------------------------------------------------

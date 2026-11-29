@@ -30,6 +30,8 @@ import { circularCartesianPath, linearCartesianPath, type CartesianPath } from '
 export interface PlanOptions {
   /** Sample period (s). Default 0.01. */
   dt?: number;
+  /** Obstacle layout used to detect grasps (Trajectory.grasps). */
+  obstacles?: import('../types').Obstacle[];
 }
 
 const stepsFor = (duration: number, dt: number) => Math.max(1, Math.ceil(duration / dt - 1e-9));

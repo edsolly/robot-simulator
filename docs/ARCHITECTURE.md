@@ -390,3 +390,65 @@ arms: well under 0.1 ms) so consumers always see a consistent snapshot.
   (Vitest), `npm run build` must all pass before any push.
 - CI (`.github/workflows/ci.yml`) runs the same four steps on Ubuntu, Windows, macOS.
 - `pages.yml` builds with `--base=/robot-simulator/` and deploys to GitHub Pages.
+
+## 10. Grippers, grasping and arms with fewer than six joints
+
+### 5-joint arms and IK target modes
+
+`IKOptions.targetMode` (`IKTargetMode`) selects which part of a target pose IK
+must match: `'pose'` (6 constraints), `'position-axis'` (position plus the TCP
++Z approach direction, 5 constraints; the twist about that axis follows from
+the arm) or `'position'`. When omitted, `defaultIKTargetMode(model)` picks
+`'pose'` for ≥6 joints, `'position-axis'` for 5 and `'position'` for fewer, so
+`solveIK`, `jogCartesian`, Cartesian program moves and the TCP gizmo all work
+for a 5-axis arm without caller changes. `IKResult.orientationError` reports
+the error that the active mode constrains (the axis angle in
+`'position-axis'`). `supportsAnalyticIK`/`solveAnalyticIK` also cover the
+built-in 5-axis geometry (base yaw, shoulder and elbow pitch, forearm roll,
+wrist pitch), matching position + approach axis with up to 8 branches.
+
+Built-in: **`finch-f5`**, a compact 5-axis arm with a claw gripper.
+
+### Gripper model
+
+`RobotModel.gripper?: GripperSpec` describes a two-finger claw on the flange.
+`RobotModel.tool` puts the TCP midway between the closed fingertips. Opening
+is normalised (0 closed … 1 open). Core helpers:
+
+```ts
+defaultIKTargetMode(model): IKTargetMode
+gripperGap(spec, opening): number                       // fingertip gap (m)
+gripperFingerFrames(spec, opening): [Mat4, Mat4]        // flange coords; finger along local +Z
+gripperShapes(spec, opening): LinkShape[]               // palm + fingers, flange coords
+findGraspTarget(model, tcp, obstacles)
+  // → { obstacleId, offset: Mat4 (TCP→object), contactOpening } | null
+  // a grabbable obstacle whose centre lies between the fingers and that fits
+obstaclesAtSample(traj, obstacles, index): Obstacle[]   // carried objects moved
+```
+
+Collision: `checkCollisions` includes the gripper shapes at
+`opts.gripperOpening` as part of the last link, and treats
+`opts.attachedObstacleIds` as rigidly held (ignored against the last link and
+gripper, checked against other links and every other obstacle).
+
+### Programs
+
+`GripperMove` (`type: 'gripper'`, `action: 'open' | 'close'`, `duration`) holds
+the arm still while the claw moves; `Program.gripperStart` (default 1) sets the
+initial opening. `planProgram(model, program, { obstacles })` fills
+`Trajectory.gripper` (opening per sample) and `Trajectory.grasps`: when a close
+move finds a grasp target, the claw closes only to `contactOpening` and the
+object is carried (`pose = TCP · offset`) until the next open move, after which
+it stays where it was released. Gripper moves on a robot without a gripper are
+an `invalid-move` warning and act as waits.
+
+### Objects
+
+`Obstacle.grabbable` marks a part that can be picked up (fixtures are not).
+The store keeps `obstacles` (authored, edited and saved) and `liveObstacles`
+(displayed and collision-checked, with carried parts moved). During playback
+`liveObstacles` and `gripper.opening` follow the trajectory, so seeking and
+looping are deterministic and stopping restores the authored layout. Outside
+playback, `setGripper('close')` animates the claw and attaches the part found
+by `findGraspTarget` when the fingers reach it; `setGripper('open')` releases
+it where it is and commits that pose to `obstacles`.

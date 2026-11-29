@@ -6,8 +6,11 @@ import {
   clampToLimits,
   forwardKinematics,
   getBuiltinRobot,
+  findGraspTarget,
   jogCartesian,
+  mat4Multiply,
   mat4Translation,
+  obstaclesAtSample,
   planProgram,
   poseFromMat4,
   robotFromSceneEntry,
@@ -23,6 +26,7 @@ import type {
   AnalyticSolution,
   CollisionReport,
   FKResult,
+  GripperCommand,
   JacobianAnalysis,
   JointVector,
   Mat4,
@@ -34,6 +38,7 @@ import type {
   RobotModel,
   SceneFile,
   Shape,
+  Trajectory,
   Waypoint,
 } from '@core';
 
@@ -91,6 +96,19 @@ export interface RosSettings {
 
 export const TRAIL_CAPACITY = 2000;
 
+export interface GripperState {
+  opening: number;
+  command: GripperCommand;
+}
+
+export interface ManualGrasp {
+  obstacleId: string;
+  /** TCP → object transform. */
+  offset: Mat4;
+  /** Opening at which the fingers touch the object. */
+  contactOpening: number;
+}
+
 export interface SimState {
   // robot ------------------------------------------------------------------
   robot: RobotModel;
@@ -129,10 +147,28 @@ export interface SimState {
    */
   jog: (axis: number, direction: 1 | -1, scale?: number, frame?: JogFrame) => void;
 
+  // gripper ----------------------------------------------------------------
+  /**
+   * Current claw state. `opening` is 0 (closed) .. 1 (open) and is what the
+   * scene renders; during program playback it follows the trajectory.
+   */
+  gripper: GripperState;
+  /** Object held after a manual close (not used during program playback). */
+  grasp: ManualGrasp | null;
+  setGripper: (command: GripperCommand) => void;
+  toggleGripper: () => void;
+
   // obstacles --------------------------------------------------------------
+  /** Obstacles as authored (edited by the UI, saved in scene files). */
   obstacles: Obstacle[];
+  /**
+   * Obstacles as currently displayed and collision-checked: authored poses
+   * with carried objects moved to the gripper. Render this, not `obstacles`.
+   */
+  liveObstacles: Obstacle[];
   selectedObstacleId: string | null;
-  addObstacle: (kind: ObstacleKind) => string;
+  /** `grabbable: true` creates a small part the gripper can pick up. */
+  addObstacle: (kind: ObstacleKind, opts?: { grabbable?: boolean }) => string;
   updateObstacle: (id: string, patch: Partial<Omit<Obstacle, 'id'>>) => void;
   removeObstacle: (id: string) => void;
   selectObstacle: (id: string | null) => void;
@@ -212,6 +248,7 @@ const defaultRobot = (): RobotModel => {
 const emptyProgram = (robot: RobotModel): Program => ({
   name: 'Untitled program',
   start: [...robot.home],
+  gripperStart: 1,
   moves: [],
 });
 
@@ -222,6 +259,43 @@ const derive = (robot: RobotModel, q: JointVector, obstacles: Obstacle[]) => {
     analysis: analyzeJacobian(robot, q),
     collision: checkCollisions(robot, fk, obstacles, { selfCollision: true }),
   };
+};
+
+/** Trajectory sample index nearest to time t. */
+const sampleIndex = (traj: Trajectory, t: number): number =>
+  Math.max(0, Math.min(traj.t.length - 1, Math.round(t / traj.dt)));
+
+/** Whether the gripper is open after the program's existing moves. */
+const programEndsOpen = (program: Program): boolean => {
+  let open = (program.gripperStart ?? 1) > 0.5;
+  for (const m of program.moves) if (m.type === 'gripper') open = m.action === 'open';
+  return open;
+};
+
+const partShape = (kind: ObstacleKind): Shape => {
+  switch (kind) {
+    case 'box':
+      return { kind: 'box', halfExtents: [0.02, 0.02, 0.025] };
+    case 'sphere':
+      return { kind: 'sphere', radius: 0.025 };
+    case 'cylinder':
+      return { kind: 'cylinder', radius: 0.02, halfHeight: 0.03 };
+    case 'capsule':
+      return { kind: 'capsule', radius: 0.015, halfHeight: 0.025 };
+  }
+};
+
+const shapeHalfHeight = (shape: Shape): number => {
+  switch (shape.kind) {
+    case 'box':
+      return shape.halfExtents[2];
+    case 'sphere':
+      return shape.radius;
+    case 'cylinder':
+      return shape.halfHeight;
+    case 'capsule':
+      return shape.halfHeight + shape.radius;
+  }
 };
 
 const defaultShape = (kind: ObstacleKind): Shape => {
@@ -273,12 +347,99 @@ export const useSimStore = create<SimState>()((set, get) => {
     });
   };
 
+  /**
+   * Recomputes everything derived from q: FK, Jacobian analysis, the gripper
+   * opening and carried objects (from the trajectory during playback, from the
+   * manual grasp otherwise) and collisions against the live obstacles.
+   */
+  const refresh = (q: JointVector) => {
+    const s = get();
+    const fk = forwardKinematics(s.robot, q);
+    let opening = s.gripper.opening;
+    let live = s.obstacles;
+    let attached: string[] = [];
+    const traj = s.plan?.trajectory;
+    if (traj && s.playback.status !== 'stopped') {
+      const i = sampleIndex(traj, s.playback.time);
+      opening = traj.gripper[i] ?? opening;
+      live = obstaclesAtSample(traj, s.obstacles, i);
+      attached = traj.grasps
+        .filter((g) => i >= g.startIndex && i <= g.endIndex)
+        .map((g) => g.obstacleId);
+    } else if (s.grasp) {
+      const g = s.grasp;
+      const pose = poseFromMat4(mat4Multiply(fk.tcp, g.offset));
+      live = s.obstacles.map((o) => (o.id === g.obstacleId ? { ...o, pose } : o));
+      attached = [g.obstacleId];
+    }
+    set({
+      q,
+      fk,
+      analysis: analyzeJacobian(s.robot, q),
+      liveObstacles: live,
+      gripper: opening === s.gripper.opening ? s.gripper : { ...s.gripper, opening },
+      collision: checkCollisions(s.robot, fk, live, {
+        selfCollision: true,
+        gripperOpening: opening,
+        attachedObstacleIds: attached,
+      }),
+    });
+    return fk;
+  };
+
   const applyQ = (qIn: JointVector) => {
-    const { robot, obstacles } = get();
-    const q = clampToLimits(robot, qIn);
-    const d = derive(robot, q, obstacles);
-    set({ q, ...d });
-    pushTrail(d.fk.tcp);
+    const q = clampToLimits(get().robot, qIn);
+    pushTrail(refresh(q).tcp);
+  };
+
+  /** Commits a manually held object at its current live pose and lets go of it. */
+  const releaseManualGrasp = () => {
+    const { grasp, liveObstacles, obstacles } = get();
+    if (!grasp) return;
+    const held = liveObstacles.find((o) => o.id === grasp.obstacleId);
+    set({
+      grasp: null,
+      obstacles: held ? obstacles.map((o) => (o.id === held.id ? held : o)) : obstacles,
+    });
+  };
+
+  /** Manual (non-playback) gripper motion towards the commanded state. */
+  const animateGripper = (dt: number) => {
+    const s = get();
+    const spec = s.robot.gripper;
+    if (!spec) return;
+    const { opening, command } = s.gripper;
+    let target = command === 'open' ? 1 : 0;
+    let pending: ManualGrasp | null = null;
+    if (command === 'close') {
+      if (s.grasp) {
+        target = s.grasp.contactOpening;
+      } else {
+        const found = findGraspTarget(s.robot, s.fk.tcp, s.liveObstacles);
+        if (found) {
+          pending = found;
+          target = found.contactOpening;
+        }
+      }
+    }
+    if (Math.abs(opening - target) < 1e-6) {
+      if (pending) {
+        set({ grasp: pending });
+        refresh(s.q);
+      }
+      return;
+    }
+    const step = Math.min(0.25, dt) / Math.max(0.05, spec.strokeTime);
+    const next =
+      opening < target ? Math.min(target, opening + step) : Math.max(target, opening - step);
+    set({ gripper: { command, opening: next } });
+    if (pending && Math.abs(next - target) < 1e-6) set({ grasp: pending });
+    refresh(s.q);
+  };
+
+  /** Replans when the program's grasps depend on the obstacle layout. */
+  const replanIfGripping = () => {
+    if (get().program.moves.some((m) => m.type === 'gripper')) get().replan();
   };
 
   const editProgram = (fn: (p: Program) => Program) => {
@@ -322,7 +483,11 @@ export const useSimStore = create<SimState>()((set, get) => {
         playback: { ...get().playback, status: 'stopped', time: 0 },
         workspacePoints: null,
         workspaceBusy: false,
+        gripper: { opening: 1, command: 'open' },
+        grasp: null,
+        liveObstacles: get().obstacles,
       });
+      refresh(q);
       get().clearTrail();
     },
     setQ: applyQ,
@@ -421,38 +586,69 @@ export const useSimStore = create<SimState>()((set, get) => {
       applyQ(jogCartesian(robot, q, { linear, angular }, jogFrame));
     },
 
+    // gripper --------------------------------------------------------------
+    gripper: { opening: 1, command: 'open' },
+    grasp: null,
+    setGripper: (command) => {
+      const s = get();
+      if (!s.robot.gripper || s.gripper.command === command) return;
+      if (command === 'open') releaseManualGrasp();
+      // The opening animates towards the command in tick(); a grasp is
+      // attached there once the fingers reach the part.
+      set({ gripper: { ...get().gripper, command } });
+    },
+    toggleGripper: () => get().setGripper(get().gripper.command === 'open' ? 'close' : 'open'),
+
     // obstacles ------------------------------------------------------------
     obstacles: [],
+    liveObstacles: [],
     selectedObstacleId: null,
-    addObstacle: (kind) => {
-      const id = newId('obs');
-      const n = get().obstacles.length + 1;
-      const shape = defaultShape(kind);
-      const obstacle: Obstacle = {
-        id,
-        name: `${kind[0]!.toUpperCase()}${kind.slice(1)} ${n}`,
-        shape,
-        pose: { position: [0.45, 0.25 * ((n % 3) - 1), 0.15], quaternion: [0, 0, 0, 1] },
-      };
-      const obstacles = [...get().obstacles, obstacle];
-      set({ obstacles, selectedObstacleId: id });
-      const { robot, q } = get();
-      set({ collision: derive(robot, q, obstacles).collision });
+    addObstacle: (kind, opts = {}) => {
+      const id = newId(opts.grabbable ? 'part' : 'obs');
+      const existing = get().obstacles;
+      const n = existing.filter((o) => !!o.grabbable === !!opts.grabbable).length + 1;
+      let obstacle: Obstacle;
+      if (opts.grabbable) {
+        // Parts sit on the floor within easy reach of the arm.
+        const shape = partShape(kind);
+        const r = Math.min(0.45, 0.55 * get().robot.meta.reach);
+        obstacle = {
+          id,
+          name: `Part ${n}`,
+          shape,
+          grabbable: true,
+          pose: {
+            position: [r, 0.08 * ((n % 3) - 1), shapeHalfHeight(shape)],
+            quaternion: [0, 0, 0, 1],
+          },
+        };
+      } else {
+        obstacle = {
+          id,
+          name: `${kind[0]!.toUpperCase()}${kind.slice(1)} ${n}`,
+          shape: defaultShape(kind),
+          pose: { position: [0.45, 0.25 * ((n % 3) - 1), 0.15], quaternion: [0, 0, 0, 1] },
+        };
+      }
+      set({ obstacles: [...existing, obstacle], selectedObstacleId: id });
+      refresh(get().q);
+      replanIfGripping();
       return id;
     },
     updateObstacle: (id, patch) => {
-      const obstacles = get().obstacles.map((o) => (o.id === id ? { ...o, ...patch } : o));
-      const { robot, fk } = get();
-      set({ obstacles, collision: checkCollisions(robot, fk, obstacles, { selfCollision: true }) });
+      set({ obstacles: get().obstacles.map((o) => (o.id === id ? { ...o, ...patch } : o)) });
+      refresh(get().q);
+      replanIfGripping();
     },
     removeObstacle: (id) => {
-      const obstacles = get().obstacles.filter((o) => o.id !== id);
-      const { robot, fk, selectedObstacleId } = get();
+      const { selectedObstacleId, grasp } = get();
       set({
-        obstacles,
+        obstacles: get().obstacles.filter((o) => o.id !== id),
         selectedObstacleId: selectedObstacleId === id ? null : selectedObstacleId,
-        collision: checkCollisions(robot, fk, obstacles, { selfCollision: true }),
+        grasp: grasp?.obstacleId === id ? null : grasp,
       });
+      refresh(get().q);
+      replanIfGripping();
     },
     selectObstacle: (selectedObstacleId) => set({ selectedObstacleId }),
 
@@ -477,6 +673,16 @@ export const useSimStore = create<SimState>()((set, get) => {
         case 'wait':
           move = { id, type, duration: 0.5 };
           break;
+        case 'gripper': {
+          const stroke = get().robot.gripper?.strokeTime ?? 0.5;
+          move = {
+            id,
+            type,
+            action: programEndsOpen(get().program) ? 'close' : 'open',
+            duration: Math.round((stroke + 0.2) * 10) / 10,
+          };
+          break;
+        }
       }
       editProgram((p) => ({ ...p, moves: [...p.moves, move] }));
       set({ selectedMoveId: id });
@@ -491,7 +697,7 @@ export const useSimStore = create<SimState>()((set, get) => {
       editProgram((p) => ({
         ...p,
         moves: p.moves.map((m) => {
-          if (m.id !== id || m.type === 'wait') return m;
+          if (m.id !== id || m.type === 'wait' || m.type === 'gripper') return m;
           if (field === 'via') return m.type === 'circular' ? { ...m, via: wp } : m;
           return { ...m, target: wp };
         }),
@@ -510,7 +716,8 @@ export const useSimStore = create<SimState>()((set, get) => {
         return { ...p, moves };
       }),
     selectMove: (selectedMoveId) => set({ selectedMoveId }),
-    setProgramStartFromCurrent: () => editProgram((p) => ({ ...p, start: [...get().q] })),
+    setProgramStartFromCurrent: () =>
+      editProgram((p) => ({ ...p, start: [...get().q], gripperStart: get().gripper.opening })),
     setProgram: (program) => {
       set({
         program,
@@ -534,7 +741,7 @@ export const useSimStore = create<SimState>()((set, get) => {
         set({ plan: null });
         return;
       }
-      const plan = planProgram(robot, program);
+      const plan = planProgram(robot, program, { obstacles: get().obstacles });
       const duration = plan.trajectory?.duration ?? 0;
       set({ plan, playback: { ...get().playback, time: Math.min(get().playback.time, duration) } });
     },
@@ -542,6 +749,11 @@ export const useSimStore = create<SimState>()((set, get) => {
     // playback -------------------------------------------------------------
     playback: { status: 'stopped', time: 0, speed: 1, loop: false },
     play: () => {
+      if (get().grasp) {
+        // Programs plan grasps from the authored layout, so drop any manual hold first.
+        releaseManualGrasp();
+        get().replan();
+      }
       if (!get().plan) get().replan();
       const traj = get().plan?.trajectory;
       if (!traj) return;
@@ -552,8 +764,14 @@ export const useSimStore = create<SimState>()((set, get) => {
     pause: () => set({ playback: { ...get().playback, status: 'paused' } }),
     stop: () => {
       const traj = get().plan?.trajectory;
-      set({ playback: { ...get().playback, status: 'stopped', time: 0 } });
+      const opening = traj?.gripper[0] ?? get().gripper.opening;
+      set({
+        playback: { ...get().playback, status: 'stopped', time: 0 },
+        gripper: { opening, command: opening > 0.5 ? 'open' : 'close' },
+        grasp: null,
+      });
       if (traj) applyQ(sampleTrajectory(traj, 0).q);
+      else refresh(get().q);
     },
     step: (direction) => {
       if (!get().plan) get().replan();
@@ -582,6 +800,7 @@ export const useSimStore = create<SimState>()((set, get) => {
     tick: (dt) => {
       const { playback, plan } = get();
       const traj = plan?.trajectory;
+      if (playback.status === 'stopped') animateGripper(dt);
       if (playback.status !== 'playing' || !traj) return;
       let time = playback.time + dt * playback.speed;
       let status: PlaybackState['status'] = 'playing';
@@ -686,7 +905,13 @@ export const useSimStore = create<SimState>()((set, get) => {
     loadScene: (file) => {
       const model = robotFromSceneEntry(file.robot);
       get().setRobot(model);
-      set({ obstacles: file.obstacles, selectedObstacleId: null });
+      const opening = file.program.gripperStart ?? 1;
+      set({
+        obstacles: file.obstacles,
+        selectedObstacleId: null,
+        grasp: null,
+        gripper: { opening, command: opening > 0.5 ? 'open' : 'close' },
+      });
       applyQ(file.q.length === model.joints.length ? file.q : model.home);
       get().setProgram(file.program);
     },
