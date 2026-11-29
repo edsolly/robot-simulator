@@ -54,12 +54,18 @@ _The bundled [pick-and-place demo](#demo-program) running on the Kestrel C6._
 - **Teach-pendant program editor**:
   - Add PTP, LIN, CIRC, Wait and Grip moves from the current pose; touch up, reorder and edit them.
   - Play, pause, step, loop, set the speed (5–400%) and scrub the timeline.
-- **Claw gripper and grasping**:
-  - An animated parallel-linkage claw that you open and close from the
-    Joints panel, with the <kbd>C</kbd> key or with Grip moves in a program.
-  - Parts (grabbable objects) are picked up when the claw closes on them. The
-    fingers stop at the part's width, the part moves with the claw, and it stays
-    where it's released.
+- **Grippers and grasping**:
+  - Three gripper types, each in two sizes: a parallel-linkage **claw**, a
+    **parallel-jaw** gripper whose fingers slide on a rail, and a **vacuum cup**.
+  - Mount, swap or remove a gripper on any robot from **Robot → Gripper**. The
+    TCP moves to the gripper's grasp point, and the gripper is saved in scene
+    files.
+  - Operate it from the Joints panel, with the <kbd>C</kbd> key or with Grip
+    moves in a program.
+  - Parts (grabbable objects) are picked up when the fingers close on them, or
+    when suction is turned on with the cup resting on the part's top face. The
+    fingers stop at the part's width, the part moves with the gripper, and it
+    stays where it's released.
   - Carried parts are collision-checked against fixtures. Playback, scrubbing
     and looping replay the carry exactly, and Stop restores the original layout.
 - **Live plots** of joint position, velocity and acceleration, plus the gripper
@@ -158,7 +164,7 @@ Shortcuts are ignored while you're typing in a field. Press <kbd>?</kbd> in the 
 | <kbd>Space</kbd>                                            | Play / pause                                    |
 | <kbd>.</kbd> / <kbd>,</kbd>                                 | Step to next / previous move                    |
 | <kbd>H</kbd>                                                | Home position                                   |
-| <kbd>C</kbd>                                                | Open / close the claw (robots with a gripper)   |
+| <kbd>C</kbd>                                                | Open / close the gripper, or toggle suction     |
 | <kbd>1</kbd>–<kbd>9</kbd>                                   | Select joint                                    |
 | <kbd>←</kbd> / <kbd>→</kbd>                                 | Jog selected joint (<kbd>Shift</kbd> ×10)       |
 | <kbd>↑</kbd> / <kbd>↓</kbd>                                 | Jog TCP ±Z in base frame (<kbd>Shift</kbd> ×10) |

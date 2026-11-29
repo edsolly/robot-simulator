@@ -513,6 +513,11 @@ normalised into the limits and labelled exactly as in §5.2.
 
 ## 10. Gripper and grasping
 
+There are three gripper types: the parallel-linkage **claw** (§10.1), the
+**parallel-jaw** gripper and the **vacuum cup** (§10.5). Any of them can be
+mounted on any robot, swapped or removed (§10.6). The catalogue in
+`robot/grippers.ts` has two sizes of each; the Finch F5 carries `claw-s`.
+
 ### 10.1 Claw geometry (`robot/gripper.ts`)
 
 All gripper geometry is in flange coordinates. The palm is a cylinder along
@@ -564,7 +569,7 @@ API:
 
 The TCP sits midway between the closed fingertips, at
 `Tz(zp + ℓ + L) = gripperToolTransform(spec)`, which is `Tz(0.1175)` for the
-Finch. A model with a gripper gets no auto flange disc or tool stub.
+Finch. Mounting a gripper removes the auto flange disc and tool stub (§10.6).
 
 ### 10.2 Grasp detection
 
@@ -641,3 +646,65 @@ Each interval stores the object's world pose for every one of its samples in
 and the last one after it. If `poses` is missing, it falls back to the TCP
 position plus the offset translation. A gripper move on a robot without a
 gripper raises an `invalid-move` warning and acts as a wait.
+
+### 10.5 Parallel jaw and vacuum cup
+
+**Parallel jaw** (`kind: 'parallel'`). A box body of `bodyLength × bodyWidth ×
+bodyDepth` sits on the flange along +Z, with a rail across its far end. The
+fingers slide straight along ±X on that rail:
+
+```
+finger frame = T(±(gap(o)/2 + t/2), 0, bodyLength)
+TCP          = Tz(bodyLength + fingerLength)        (same at every opening)
+```
+
+Unlike the claw, the fingertips stay at the same depth at every opening. The
+gap convention, `gripperFingerShapes`, `contactOpeningFor` and the grasp
+window of §10.2 are shared with the claw (`hasFingers(spec)` is true for
+both). `gripperShapes` returns `[body box, left finger box, right finger box]`.
+
+**Vacuum cup** (`kind: 'vacuum'`). A stem of `stemLength`, `stemRadius` ends in
+a cup of `cupRadius`, `cupHeight`; the TCP is the centre of the cup lip,
+`Tz(stemLength + cupHeight)`. "close" turns suction on (opening 1 → 0 over
+`strokeTime`) and "open" releases. `gripperShapes` returns
+`[stem cylinder, cup cylinder]`, with the cup cylinder stopping
+`vacuumLipCompliance = min(3 mm, 0.4·cupHeight)` short of the lip, so a part
+can press into the soft lip without colliding.
+
+`findGraspTarget` for a vacuum cup works in the TCP frame. A grabbable
+obstacle with centre c and extents `w_x, w_y, w_z` along the TCP axes is
+accepted when:
+
+- its near face `c_z − w_z/2` lies within `[−compliance, VACUUM_REACH = 4 mm]`
+  of the lip;
+- the cup centre lies over the part: `|c_x| ≤ w_x/2` and `|c_y| ≤ w_y/2`;
+- it is at least one cup radius across, `min(w_x, w_y) ≥ cupRadius`, so the
+  cup can seal.
+
+The part whose face is closest to the lip wins, and `contactOpening` is 0
+(suction fully on), so the grasp starts when suction is fully built.
+
+### 10.6 Mounting, swapping and removing (`robot/mount.ts`)
+
+`withGripper(model, spec)` returns a copy of the model with `spec` mounted on
+the flange L_n; `withGripper(model, null)` removes the gripper. The input model
+is not changed. Mounting:
+
+- sets `tool = gripperToolTransform(spec)`, so the TCP moves to the grasp point;
+- removes the bare flange's disc and tool stub (roles `'flange'` and `'tool'`)
+  from the last link's visual and collision shapes;
+- recomputes the allowed self-collision pairs (§10.3) and the reach.
+
+The flange as it was before any gripper (tool and shapes) is kept in
+`model.bare`. Removing a gripper restores it exactly, and swapping grippers is
+the same as mounting the new one on the bare robot. `compileDH` and
+`assembleModel` accept a `gripper` option; their `tool` is then the bare
+flange's tool. The Finch is built bare with a 30 mm tool and then gets
+`claw-s`.
+
+Scene files store the gripper on the robot entry: `gripper: spec` for a
+mounted gripper, or `gripper: null` for a built-in whose own gripper was
+removed. A built-in with its default gripper (or none) has no `gripper` key
+and is loaded by identity. For a custom robot, `tool` is the bare flange's
+tool. `validateGripper` checks that every dimension is positive and that
+`0 ≤ minGap < maxGap`.
