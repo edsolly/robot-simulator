@@ -20,11 +20,12 @@ _The bundled [pick-and-place demo](#demo-program) running on the Kestrel C6._
 
 ### Kinematics
 
-- **Robot models**: three built-in 6-axis arms defined by DH parameters, all
-  with original geometry:
-  - **Kestrel C6**: a collaborative arm with an offset wrist (UR-style proportions).
-  - **Corvid P6**: a classic articulated arm with a spherical wrist (PUMA-style).
-  - **Heron H6**: an industrial arm with a shoulder offset and a spherical wrist.
+- **Robot models**: four built-in arms defined by DH parameters, all with
+  original geometry:
+  - **Kestrel C6**: a collaborative 6-axis arm with an offset wrist (UR-style proportions).
+  - **Corvid P6**: a classic 6-axis articulated arm with a spherical wrist (PUMA-style).
+  - **Heron H6**: an industrial 6-axis arm with a shoulder offset and a spherical wrist.
+  - **Finch F5**: a compact tabletop 5-axis arm with a two-finger claw gripper.
 - **Custom robots**: edit a DH table in the UI (standard or modified convention,
   revolute or prismatic joints), or import a **URDF** with its meshes.
 - **Forward kinematics**: live end-effector pose as position, roll/pitch/yaw and quaternion.
@@ -33,6 +34,10 @@ _The bundled [pick-and-place demo](#demo-program) running on the Kestrel C6._
   - A closed-form solver for spherical-wrist arms that shows **all 8 solution
     branches** (shoulder left/right, elbow up/down, wrist flip/no-flip). Every
     branch is checked by forward kinematics.
+  - **5-axis arms**: a 5-joint arm can't match an arbitrary full pose, so IK
+    matches the position and the tool's approach direction, and the twist about
+    that axis follows from the arm. The Finch F5 also has a closed-form solver
+    with up to 8 branches.
 - **Jacobian analysis**: manipulability index, condition number, singular values,
   singularity detection and classification (wrist, elbow, shoulder, boundary),
   and a manipulability ellipsoid overlay.
@@ -47,9 +52,18 @@ _The bundled [pick-and-place demo](#demo-program) running on the Kestrel C6._
   velocity profile) synchronised across axes, plus Cartesian linear and circular
   moves.
 - **Teach-pendant program editor**:
-  - Add PTP, LIN, CIRC and Wait moves from the current pose; touch up, reorder and edit them.
+  - Add PTP, LIN, CIRC, Wait and Grip moves from the current pose; touch up, reorder and edit them.
   - Play, pause, step, loop, set the speed (5–400%) and scrub the timeline.
-- **Live plots** of joint position, velocity and acceleration, with a playhead.
+- **Claw gripper and grasping**:
+  - An animated parallel-linkage claw that you open and close from the
+    Joints panel, with the <kbd>C</kbd> key or with Grip moves in a program.
+  - Parts (grabbable objects) are picked up when the claw closes on them. The
+    fingers stop at the part's width, the part moves with the claw, and it stays
+    where it's released.
+  - Carried parts are collision-checked against fixtures. Playback, scrubbing
+    and looping replay the carry exactly, and Stop restores the original layout.
+- **Live plots** of joint position, velocity and acceleration, plus the gripper
+  opening with carried intervals, all with a playhead.
 - **Workspace**: a sampled point cloud of reachable TCP positions, computed in a Web Worker.
 - **Collision checking**: self-collision and collisions with boxes, cylinders,
   spheres and capsules you place in the scene. Contacts are highlighted in red.
@@ -100,7 +114,13 @@ with a circular move (turning the part 90°), places it, and returns home with a
 trapezoidal joint move. It runs collision-free, with no planner warnings, in
 about 10 seconds.
 
-To run it, press <kbd>Ctrl</kbd>+<kbd>O</kbd> (or **File → Open scene**),
+[`examples/finch-pick-and-place.scene.json`](examples/finch-pick-and-place.scene.json)
+is a real pick-and-place for the Finch F5. The claw descends onto an orange part
+on Station A, closes on it, lifts it, carries it over a post with a circular
+move, lowers it onto Station B and lets go. The part stays where it was placed.
+It runs collision-free in about 11 seconds, carried part included.
+
+To run either demo, press <kbd>Ctrl</kbd>+<kbd>O</kbd> (or **File → Open scene**),
 choose the file, then press <kbd>Space</kbd>. Turn on loop in the Program panel
 to repeat it, and open **Plots** to see the joint profiles.
 
@@ -138,6 +158,7 @@ Shortcuts are ignored while you're typing in a field. Press <kbd>?</kbd> in the 
 | <kbd>Space</kbd>                                            | Play / pause                                    |
 | <kbd>.</kbd> / <kbd>,</kbd>                                 | Step to next / previous move                    |
 | <kbd>H</kbd>                                                | Home position                                   |
+| <kbd>C</kbd>                                                | Open / close the claw (robots with a gripper)   |
 | <kbd>1</kbd>–<kbd>9</kbd>                                   | Select joint                                    |
 | <kbd>←</kbd> / <kbd>→</kbd>                                 | Jog selected joint (<kbd>Shift</kbd> ×10)       |
 | <kbd>↑</kbd> / <kbd>↓</kbd>                                 | Jog TCP ±Z in base frame (<kbd>Shift</kbd> ×10) |
