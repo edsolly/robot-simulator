@@ -23,7 +23,7 @@ const FILL_HEIGHT = 0.8;
 const FILL_WIDTH = 0.6;
 
 /** Names of the robot roots built by the robot renderers. */
-const ROBOT_ROOTS = ['robot', 'urdf-holder'];
+const ROBOT_ROOTS = ['robot', 'urdf-holder', 'gripper'];
 
 const tmp = {
   box: new Box3(),
@@ -36,14 +36,14 @@ const tmp = {
 };
 
 function robotBounds(scene: Object3D): Box3 | null {
+  tmp.box.makeEmpty();
   for (const name of ROBOT_ROOTS) {
     const obj = scene.getObjectByName(name);
     if (!obj) continue;
     obj.updateWorldMatrix(true, true);
-    tmp.box.setFromObject(obj);
-    if (!tmp.box.isEmpty()) return tmp.box;
+    tmp.box.expandByObject(obj);
   }
-  return null;
+  return tmp.box.isEmpty() ? null : tmp.box;
 }
 
 /**

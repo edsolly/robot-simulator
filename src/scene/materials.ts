@@ -20,6 +20,7 @@ export const COLORS = {
   warn: '#ffb020',
   bad: '#ff4d4f',
   obstacle: '#c9b48a',
+  part: '#ff7d1f',
   selection: '#7cc4ff',
 } as const;
 

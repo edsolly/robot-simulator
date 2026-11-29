@@ -1,4 +1,5 @@
 import { useSimStore } from '@state';
+import { Gripper } from './Gripper';
 import { LinkShapeRobot } from './LinkShapeRobot';
 import { UrdfRobot } from './UrdfRobot';
 
@@ -6,8 +7,14 @@ import { UrdfRobot } from './UrdfRobot';
 export function RobotView() {
   const robot = useSimStore((s) => s.robot);
   const assets = useSimStore((s) => s.urdfAssets);
-  if (robot.source.kind === 'urdf') {
-    return <UrdfRobot key={robot.id} robot={robot} assets={assets} />;
-  }
-  return <LinkShapeRobot key={robot.id} robot={robot} />;
+  return (
+    <>
+      {robot.source.kind === 'urdf' ? (
+        <UrdfRobot key={robot.id} robot={robot} assets={assets} />
+      ) : (
+        <LinkShapeRobot key={robot.id} robot={robot} />
+      )}
+      {robot.gripper && <Gripper key={`${robot.id}-gripper`} spec={robot.gripper} />}
+    </>
+  );
 }
