@@ -365,7 +365,7 @@ a millisecond.
 
 ## 8. Built-in robots (`robot/library.ts`)
 
-All three use standard DH. θ is the constant offset added to q, and angles are
+All four use standard DH. θ is the constant offset added to q, and angles are
 in degrees. Velocities are in °/s and accelerations in °/s².
 
 ### Kestrel C6 — collaborative arm, offset wrist (DLS IK)
@@ -416,3 +416,202 @@ tilts the arm forward. Tool Tz(0.04). Home `[0, 10, 20, 0, 60, 0]°`. Payload
 Every built-in home pose is within limits, non-singular and free of
 self-collision, with the tool pointing straight down. Unit tests check all of
 this.
+
+### Finch F5 — tabletop 5-axis arm with a claw gripper
+
+Joints: base yaw, shoulder pitch, elbow pitch, forearm roll, wrist pitch.
+
+| i   | a (m) | α (°) | d (m) | θ (°) | limits (°) | v   | a   |
+| --- | ----- | ----- | ----- | ----- | ---------- | --- | --- |
+| 1   | 0     | −90   | 0.100 | 0     | ±170       | 120 | 360 |
+| 2   | 0.220 | 0     | 0     | −90   | ±100       | 110 | 330 |
+| 3   | 0     | −90   | 0     | 0     | −160 … 80  | 130 | 400 |
+| 4   | 0     | 90    | 0.200 | 0     | ±180       | 180 | 540 |
+| 5   | 0     | −90   | 0     | 0     | ±115       | 180 | 540 |
+
+The flange L₅ sits at the wrist centre, where axes 4 and 5 intersect. Its z
+axis is the approach direction. The tool is `Tz(0.0975)`, which puts the TCP
+midway between the closed fingertips (§10). Home is `[0, 10, 30, 0, 50]°`:
+the claw points straight down and the TCP is at about (0.19, 0, 0.09) m.
+Payload 0.5 kg, reach ≈ 0.62 m. At q5 = 0 the approach axis is parallel to
+the roll axis, which is the arm's wrist singularity.
+
+## 9. Arms with fewer than six joints
+
+### 9.1 IK target modes (`ik/dls.ts`)
+
+`IKOptions.targetMode` selects the constraint rows:
+
+| Mode            | Rows | Error                                                           |
+| --------------- | ---- | --------------------------------------------------------------- |
+| `pose`          | 6    | `[p* − p ; w·log(R* Rᵀ)]`                                       |
+| `position-axis` | 5    | `[p* − p ; w·x̂ᵀa ; w·ŷᵀa]`, where a rotates TCP z onto target z |
+| `position`      | 3    | `p* − p`                                                        |
+
+`positionOnly: true` is the same as `'position'`. If the mode is omitted,
+`defaultIKTargetMode` picks `'pose'` for 6 or more joints, `'position-axis'`
+for 5 and `'position'` for fewer.
+
+In `'position-axis'` mode the axis error is the rotation vector
+`a = θ·(z × z*)/‖z × z*‖`, with `θ = atan2(‖z × z*‖, z·z*)`. When the axes
+are exactly opposite, a rotation by π about the TCP x axis is used instead. a
+is perpendicular to the TCP z axis, so its components on the TCP x̂ and ŷ
+axes carry all of it. The matching Jacobian rows are `x̂ᵀJω` and `ŷᵀJω`, where
+x̂ and ŷ are the TCP x and y axes. The twist about the approach axis is left
+free. `IKResult.orientationError` reports the error the active mode
+constrains: the axis angle θ for `'position-axis'` and the full rotation
+angle otherwise. `jogCartesian` and Cartesian program moves use the same
+default, so a 5-axis arm jogs and moves along lines while keeping its
+approach axis.
+
+### 9.2 Jacobian analysis for n < 6
+
+For a 6×5 Jacobian, `√det(J·Jᵀ)` is identically zero, and the 6×5 geometric
+Jacobian keeps full rank at the 5-axis elbow and wrist singularities. So for 5
+joints, `singularValues`, `manipulability` (their product, which is
+`|det J_task|`) and `conditionNumber` come from the 5×5 position +
+approach-axis task Jacobian `J_task = [Jv ; x̂ᵀJω ; ŷᵀJω]`, where x̂ and ŷ are
+the TCP x and y axes. It loses rank exactly when position-axis IK is singular.
+For 6-joint arms nothing changes, and arms with fewer than 5 joints use the
+product of the singular values of the full J. The singularity measures for 5
+joints (the wrist point is the point on axis 4 closest to axis 5) are:
+
+- wrist: `‖z4 × z_tcp‖`, which is zero when the approach axis is parallel to
+  the roll axis, so joint 4 no longer moves it;
+- elbow and shoulder: the same as §4.
+
+The generic fallback uses the inverse condition number of `J_task` with its
+angular rows scaled by the reach.
+
+### 9.3 Analytic IK for the 5-axis layout (`ik/analytic.ts`)
+
+The arm part uses the same rows 1–4 as §5.2: `α1 = ±π/2`, `α2 = 0`, `a2 ≠ 0`,
+`a4 = 0` and `α4 = ±π/2`. Let `G = Tz(d5)·Tx(a5)·Rx(α5)·tool` be the
+transform from frame 4 (after joint 5's rotation) to the TCP. The layout is
+supported when the wrist centre lies on the TCP approach axis, which means
+`G⁻¹·0 = (0, 0, −d)` with no x or y component.
+
+1. **Wrist point.** `p_wc = T·G⁻¹·0`, which equals `p − d·a` (a is the TCP z
+   axis). The target is expressed in frame P.
+2. **Joints 1–3** come from §5.2 steps 2–3, giving shoulder right/left and
+   elbow up/down.
+3. **Joints 4 and 5.** Let `h = R_G·ẑ` be the hand's approach direction in
+   frame 4 and `a₃ = R03ᵀ·a` the target axis in frame 3. They must satisfy
+   `Rz(φ4)·Rx(α4)·Rz(φ5)·h = a₃`. Rz(φ4) preserves the z component, so with
+   `s4 = sign sin α4`, `ρ = √(hx² + hy²)` and `δ = atan2(hy, hx)`:
+   `s4·ρ·sin(φ5 + δ) = a₃z`. That gives
+   `φ5 = asin(s4·a₃z/ρ) − δ` or `π − asin(s4·a₃z/ρ) − δ` (wrist noflip/flip).
+   Then `u = Rx(α4)·Rz(φ5)·h`, with `u_x = cos φ5·hx − sin φ5·hy` and
+   `u_y = −s4·hz`, and `φ4 = atan2(a₃y, a₃x) − atan2(u_y, u_x)`. At the wrist
+   singularity (`u_x = u_y = 0`, approach parallel to axis 4), φ4 is free and
+   the solver sets it to 0.
+
+That gives up to 8 candidates. Each is checked by FK in `'position-axis'`
+mode and polished with at most 5 DLS iterations in the same mode. Candidates
+with a residual above 1e−6 m or 1e−6 rad are dropped. The rest are
+normalised into the limits and labelled exactly as in §5.2.
+
+## 10. Gripper and grasping
+
+### 10.1 Claw geometry (`robot/gripper.ts`)
+
+All gripper geometry is in flange coordinates. The palm is a cylinder along
++Z from 0 to `palmLength`. Two fingers pivot at `(±p, 0, palmLength)` and
+extend along their local +Z axis. Each is tilted about Y by ±β, where β > 0
+opens the claw, so the fingers close along ±X and are symmetric about the
+flange YZ plane. The tip gap is measured between the inner faces of the
+fingertips. Each pad is the tip centre offset by t/2 along the finger's
+local x axis (L = fingerLength, t = fingerThickness, o = opening):
+
+```
+gap(o) = minGap + (maxGap − minGap)·o            (0 closed … 1 open)
+gap    = 2·(p + L·sin β − (t/2)·cos β)
+p      = ((minGap + maxGap)/2 + t)/2              (β = 0 at the mid gap)
+β      = φ + asin((gap/2 − p)/R),  R = √(L² + t²/4),  φ = atan2(t/2, L)
+```
+
+**Convention.** `gripperGap`, `minGap` and `maxGap` measure the distance
+between the inner contact (pad) surfaces of the fingertips, not between
+finger centrelines. A part touches both fingers exactly when the gap equals
+its width across the jaws, which is how `contactOpening` is defined. At the
+tips the centrelines are one finger thickness further apart: `gap + t·cos β`,
+which is about `gap + t` for the small tilt angles used.
+
+`gripperFingerFrames` returns `T(±p, 0, palmLength)·Ry(±β)`.
+`gripperShapes` returns, all with role `'tool'`:
+
+- the palm cylinder;
+- a cross-bar box at the pivots;
+- two finger boxes, each with half-extents `(t/2, width/2, L/2)`, placed half a
+  finger length along the finger.
+
+The TCP sits midway between the closed fingertips, at
+`Tz(palmLength + L·cos β(0))`. A model with a gripper gets no auto flange disc
+or tool stub.
+
+### 10.2 Grasp detection
+
+`findGraspTarget(model, tcp, obstacles)` works in the TCP frame (z is the
+approach axis, x points across the jaws). It considers only grabbable
+obstacles, and accepts one whose centre c satisfies all of:
+
+- `−fingerLength ≤ c_z ≤ fingerLength/4`, i.e. between the pivots and just
+  beyond the tips;
+- `|c_x| ≤ maxGap/2`;
+- `|c_y| ≤ max(fingerWidth, width_y)/2`;
+- its width across the jaws, `width_x`, is at most `maxGap`.
+
+Widths are the exact extent of the shape along the axis. For a box that is
+`2·Σ|R̂ᵢ·d|·heᵢ`. For a cylinder it is `2(r·sin∠ + h·|cos∠|)`, where ∠ is the
+angle between the direction and the cylinder axis. The test doesn't depend on
+the current opening, so a closing claw keeps its target. The nearest
+candidate wins. The result is
+`{ obstacleId, offset = TCP⁻¹·object, contactOpening }`. Scene files require
+`grabbable` to be a boolean; any other value raises `SceneParseError`. The
+contact opening is
+`contactOpening = clamp((width_x − minGap)/(maxGap − minGap), 0, 1)`.
+
+### 10.3 Collision
+
+The gripper shapes at `opts.gripperOpening` (default 1) are posed in J_n as
+`post_n · shape` and appended to the last link. In `pairs` their shape
+indices continue after the link's own collision shapes. Obstacles listed in
+`opts.attachedObstacleIds` are skipped against the last link and the gripper.
+They are checked against the other links and against every other obstacle,
+and an obstacle–obstacle contact sets `obstacles[id]` for both and sets
+`colliding`. Unattached obstacles are never checked against each other.
+Allowed self-collision pairs are computed with the gripper at both ends of
+its stroke.
+
+### 10.4 Programs
+
+The gripper channel starts at `program.gripperStart ?? 1`, and stays a
+constant 1 for robots without a gripper.
+
+A `GripperMove` holds the arm still while the opening follows a trapezoidal
+ramp. The peak rate is `1/strokeTime`, so a full stroke takes `strokeTime`, and
+the acceleration is `20/strokeTime²`, so the peak rate is reached after 5 % of
+a stroke. The move lasts the longer of `duration` and the ramp, about
+`strokeTime·|Δo| + 0.05·strokeTime`, rounded up to whole samples; after the
+ramp the opening holds.
+
+**Close.** When `opts.obstacles` is given and nothing is held, the planner
+calls `findGraspTarget` at the current TCP. It uses each object's pose at
+that time, so a part released by an earlier move is picked up from where it
+was dropped.
+
+- If a target is found, the claw closes only to `contactOpening`. A
+  `GraspInterval` starts at the sample where the stroke ends.
+- If nothing is found, or no obstacles were passed, the claw closes fully and
+  nothing is grasped.
+
+**Open.** The grasp interval ends at the sample just before the open move.
+The object stays at `TCP · offset`, its pose at that moment. If the program
+ends while an object is held, the interval runs to the last sample.
+
+Each interval stores the object's world pose for every one of its samples in
+`GraspInterval.poses` (7 numbers per sample: `[x, y, z, qx, qy, qz, qw]`).
+`obstaclesAtSample(traj, obstacles, i)` uses those poses inside an interval
+and the last one after it. If `poses` is missing, it falls back to the TCP
+position plus the offset translation. A gripper move on a robot without a
+gripper raises an `invalid-move` warning and acts as a wait.
